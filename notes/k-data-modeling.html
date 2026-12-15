@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data modelling for analytics: grain, facts, dimensions and the star schema – Lê Thành Danh</title>
+<meta name="description" content="Why analytical tables are shaped differently from application tables, how to design a star schema starting from the grain, how surrogate keys and type 2 dimensions keep history correct, and how constraints act as data tests, with a small star schema built and queried in DuckDB.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Data engineering</p>
+      <h1>Data modelling for analytics: grain, facts, dimensions and the star schema</h1>
+      <p class="lede">Why analytical tables are shaped differently from application tables, how to design a star schema starting from the grain, how surrogate keys and type 2 dimensions keep history correct, and how constraints act as data tests, with a small star schema built and queried in DuckDB.</p>
+      <p class="meta"><span>Dec 2026</span><span>12 min read</span></p>
+    </header>
+    <div class="prose">
+<p>A shop's application database is built to take orders: one table for customers, one for products, one for orders, one for order lines, each change written in one place. Then someone asks "revenue by month and product category, split by the city the customer lived in at the time". Answering that from the application tables means four or five joins, a guess about which date to use, and no record of where a customer lived last month, because the application overwrote it. Data modelling for analytics is the work of reshaping that data so such questions are short, fast and give the same answer every time.</p>
+<p>This article covers the standard approach, dimensional modelling as described by Kimball and Ross in <em>The Data Warehouse Toolkit</em>, and builds a small example in DuckDB. All query results shown are real output from that example.</p>
+<h2>OLTP and OLAP: two jobs, two shapes</h2>
+<p>OLTP (online transaction processing) systems run the business; OLAP (online analytical processing) systems analyse it. They differ on almost every axis:</p>
+<ul>
+<li><strong>Typical work.</strong> OLTP: insert or update one order. OLAP: scan a year of orders, group and sum.</li>
+<li><strong>Rows per query.</strong> OLTP: a few, found by key. OLAP: thousands to billions.</li>
+<li><strong>Main risk.</strong> OLTP: the same fact stored twice and updated in one place only. OLAP: wrong totals, slow scans, lost history.</li>
+<li><strong>Design goal.</strong> OLTP: each fact stored once (normalised). OLAP: easy and fast to aggregate (dimensional).</li>
+<li><strong>History.</strong> OLTP: usually the current state. OLAP: changes over time kept on purpose.</li>
+</ul>
+<p>The two shapes are not better or worse; they serve different reads and writes. A warehouse is usually loaded from OLTP systems, so the analytical model sits downstream of a normalised one.</p>
+<h2>Normalisation, briefly</h2>
+<p>Normalisation is defined through functional dependencies. A set of columns <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi></mrow><annotation encoding="application/x-tex">X</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span></span></span></span> determines a column <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi></mrow><annotation encoding="application/x-tex">Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>, written <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi><mo>→</mo><mi>Y</mi></mrow><annotation encoding="application/x-tex">X \to Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>, when</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>t</mi><mn>1</mn></msub><mo stretchy="false">[</mo><mi>X</mi><mo stretchy="false">]</mo><mo>=</mo><msub><mi>t</mi><mn>2</mn></msub><mo stretchy="false">[</mo><mi>X</mi><mo stretchy="false">]</mo><mtext>  </mtext><mo>⇒</mo><mtext>  </mtext><msub><mi>t</mi><mn>1</mn></msub><mo stretchy="false">[</mo><mi>Y</mi><mo stretchy="false">]</mo><mo>=</mo><msub><mi>t</mi><mn>2</mn></msub><mo stretchy="false">[</mo><mi>Y</mi><mo stretchy="false">]</mo><mspace width="1em"/><mtext>for every pair of rows </mtext><msub><mi>t</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>t</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">t_1[X] = t_2[X] \;\Rightarrow\; t_1[Y] = t_2[Y] \quad \text{for every pair of rows } t_1, t_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⇒</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span><span class="mclose">]</span><span class="mspace" style="margin-right:1em;"></span><span class="mord text"><span class="mord">for every pair of rows </span></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span></span></div>
+<p>that is, two rows that agree on <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi></mrow><annotation encoding="application/x-tex">X</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span></span></span></span> must agree on <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi></mrow><annotation encoding="application/x-tex">Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>. In an order-lines table keyed by (order_id, line_no), <code>customer_id → city</code> holds: a customer has one city.</p>
+<ul>
+<li><strong>1NF.</strong> Every cell holds one atomic value: no lists like "P-01, P-03" in a column, no repeating groups such as <code>product1</code>, <code>product2</code>.</li>
+<li><strong>2NF.</strong> 1NF, and no non-key column depends on only part of a composite key. <code>order_date</code> depends on <code>order_id</code> alone, not on (order_id, line_no), so it belongs in an orders table.</li>
+<li><strong>3NF.</strong> 2NF, and no non-key column depends on another non-key column. <code>city</code> depends on <code>customer_id</code>, which is not the key of order lines, so it belongs in a customers table.</li>
+</ul>
+<p>A common mnemonic: every non-key column depends on the key, the whole key, and nothing but the key. The payoff is that each fact lives in one place, so an update cannot leave two versions disagreeing. The cost, for analytics, is joins: every question needs the whole chain of tables reassembled.</p>
+<h2>Dimensional modelling starts with the grain</h2>
+<p>Kimball's design process has four steps: choose the business process, declare the grain, identify the dimensions, identify the facts. The second step is the one people skip, and the one that matters most.</p>
+<p>The <strong>grain</strong> is a sentence saying what one row of the fact table represents. "One row per order line." "One row per state per day." "One row per account per month-end." Everything else follows: which dimensions can attach (a product can attach to an order line, not to a monthly account balance), which measures make sense, and what the primary key is. A fact table that mixes grains, for example daily rows and monthly correction rows in one table, will double-count as soon as someone sums it.</p>
+<p>Then the two kinds of table:</p>
+<ul>
+<li><strong>Fact tables</strong> hold the measurements of the process at the declared grain, plus foreign keys to the dimensions. They are long and narrow.</li>
+<li><strong>Dimension tables</strong> hold the context used to filter, group and label: dates, products, customers, places. They are short and wide, with descriptive text.</li>
+</ul>
+<p>Measures come in three kinds, and the difference decides how they can be summed:</p>
+<ul>
+<li><strong>Additive</strong> measures, such as quantity or revenue, can be summed across every dimension.</li>
+<li><strong>Semi-additive</strong> measures, such as an account balance or the number of patients in hospital today, can be summed across some dimensions (accounts, states) but not across time. Over time you take the average or the last value.</li>
+<li><strong>Non-additive</strong> measures, such as rates and percentages, cannot be summed at all. Store the numerator and denominator and divide after aggregating:</li>
+</ul>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mtext>rate</mtext><mo>=</mo><mfrac><mrow><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>d</mi><mi>i</mi></msub></mrow><mrow><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>p</mi><mi>i</mi></msub></mrow></mfrac><mtext>  </mtext><mo mathvariant="normal">≠</mo><mtext>  </mtext><mfrac><mn>1</mn><mi>n</mi></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mfrac><msub><mi>d</mi><mi>i</mi></msub><msub><mi>p</mi><mi>i</mi></msub></mfrac></mrow><annotation encoding="application/x-tex">\text{rate} = \frac{\sum_{i} d_i}{\sum_{i} p_i} \;\ne\; \frac{1}{n} \sum_{i=1}^{n} \frac{d_i}{p_i}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord text"><span class="mord">rate</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.4254em;vertical-align:-0.9857em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4397em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mop"><span class="mop op-symbol small-op" style="position:relative;top:0em;">∑</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.162em;"><span style="top:-2.4003em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2997em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.6897em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mop"><span class="mop op-symbol small-op" style="position:relative;top:0em;">∑</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.162em;"><span style="top:-2.4003em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2997em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.9857em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel"><span class="mord katex-vbox"><span class="katex-thinbox"><span class="rlap"><span class="katex-strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="katex-inner"><span class="mord"><span class="mrel"></span></span></span><span class="katex-fix"></span></span></span></span></span><span class="mspace nobreak"></span><span class="mrel">=</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.9291em;vertical-align:-1.2777em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">n</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.6514em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">n</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.2777em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.8804em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span></span></span></span></span></div>
+<p>where <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">d_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> is, say, deaths in state <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi></mrow><annotation encoding="application/x-tex">i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6595em;"></span><span class="mord mathnormal">i</span></span></span></span>, <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">p_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> its population and <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>n</mi></mrow><annotation encoding="application/x-tex">n</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span> the number of states. The left side is the national rate; the right side is the average of state rates, which gives a small state the same weight as a large one.</p>
+<h2>Star and snowflake schemas</h2>
+<p>In a <strong>star schema</strong> the fact table sits in the middle and each dimension joins to it directly, by one key. The example in this article has one fact and three dimensions.</p>
+<figure><img loading="lazy" alt="Star schema diagram: a blue fact_sales table in the centre with columns order_id and line_no as primary key, foreign keys date_key, product_key and customer_key, and measures quantity and amount, joined by lines to three green dimension tables, dim_date, dim_product and dim_customer." src="../assets/notes/k-data-modeling-1-en.png"><figcaption>Figure 1. A star schema: every dimension is one join away from the fact table, and the fact's grain is one row per order line.</figcaption></figure>
+<p>A <strong>snowflake schema</strong> normalises the dimensions further: the product's category moves to its own table, the customer's city to another.</p>
+<figure><img loading="lazy" alt="Snowflake schema diagram: fact_sales joins dim_product and dim_customer, and those join further to grey sub-dimension tables dim_category and dim_city, so reaching category or region takes two joins." src="../assets/notes/k-data-modeling-2-en.png"><figcaption>Figure 2. A snowflake schema: the same model with dimensions split into sub-tables, which saves a little storage and costs one more join per question.</figcaption></figure>
+<p>The snowflake saves repeated text and keeps hierarchies in one place, but every query that groups by category now needs an extra join, and BI tools and readers find the star easier. Dimension tables are small next to facts, so the storage saved is usually trivial. The common default is a star, snowflaking only where a sub-dimension is large or shared.</p>
+<h2>Surrogate keys</h2>
+<p>A <strong>natural key</strong> comes from the source system: a SKU, a customer ID, a state code. A <strong>surrogate key</strong> is an integer the warehouse assigns, with no meaning. Dimensions use surrogate keys as their primary key, and keep the natural key as an ordinary column, for four reasons:</p>
+<ul>
+<li>A natural key may be reused or reformatted by the source; the warehouse should not break when it is.</li>
+<li>A type 2 dimension (below) stores several versions of one customer, so the natural key is no longer unique.</li>
+<li>It allows an explicit "unknown" row, for facts that arrive before their dimension member, instead of dropping them.</li>
+<li>Integer joins are compact and fast.</li>
+</ul>
+<p>Date dimensions are a common exception: the date itself is a stable, meaningful key, so many designs use it directly.</p>
+<h2>Slowly changing dimensions: type 1 and type 2</h2>
+<p>Customers move, products change category. A slowly changing dimension (SCD) policy decides what happens to history when an attribute changes.</p>
+<ul>
+<li><strong>Type 1: overwrite.</strong> Update the row in place. Simple, but every past fact now reports under the new value. Right for corrections (a misspelt name) and for attributes nobody analyses historically.</li>
+<li><strong>Type 2: add a version.</strong> Close the current row by setting its end date, and insert a new row with a new surrogate key. Past facts keep pointing at the old version, so reports show the world as it was.</li>
+</ul>
+<p>In the example, customer C002 moves from Hanoi to Da Nang on 15/02/2024. The table is <code>dim_customer</code>:</p>
+<pre><code class="language-sql">CREATE TABLE dim_customer (
+    customer_key INTEGER PRIMARY KEY,          -- surrogate key, one per version
+    customer_id  VARCHAR NOT NULL,             -- natural key, repeats across versions
+    city         VARCHAR NOT NULL,
+    valid_from   DATE NOT NULL,
+    valid_to     DATE NOT NULL,                -- 9999-12-31 for the current version
+    is_current   BOOLEAN NOT NULL,
+    UNIQUE (customer_id, valid_from)
+);
+</code></pre>
+<p>The type 2 change is two statements:</p>
+<pre><code class="language-sql">UPDATE dim_customer SET valid_to = DATE '2024-02-14', is_current = FALSE
+WHERE customer_id = 'C002' AND is_current;
+INSERT INTO dim_customer VALUES (5, 'C002', 'Da Nang', DATE '2024-02-15', DATE '9999-12-31', TRUE);
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>customer_key</th>
+<th>customer_id</th>
+<th>city</th>
+<th>valid_from</th>
+<th>valid_to</th>
+<th>is_current</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>C001</td>
+<td>HCMC</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>2</td>
+<td>C002</td>
+<td>Hanoi</td>
+<td>2024-01-01</td>
+<td>2024-02-14</td>
+<td>False</td>
+</tr>
+<tr>
+<td>5</td>
+<td>C002</td>
+<td>Da Nang</td>
+<td>2024-02-15</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>3</td>
+<td>C003</td>
+<td>Da Nang</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>4</td>
+<td>C004</td>
+<td>Hanoi</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+</tbody>
+</table></div>
+<p>When facts are loaded, each order line must pick the version that was valid on its date. That lookup is the part of type 2 that is easy to get wrong:</p>
+<pre><code class="language-sql">INSERT INTO fact_sales
+SELECT o.order_id, o.line_no, CAST(o.order_date AS DATE), p.product_key, c.customer_key,
+       o.quantity, o.quantity * o.unit_price
+FROM stg_orders o
+JOIN dim_product  p ON p.sku = o.sku
+JOIN dim_customer c ON c.customer_id = o.customer_id
+                   AND CAST(o.order_date AS DATE) BETWEEN c.valid_from AND c.valid_to;
+</code></pre>
+<p><code>stg_orders</code> holds 160 simulated order lines from 01/01/2024 to 31/03/2024 (fixed seed), with natural keys only. All 160 were loaded. Now the same revenue can be reported two ways:</p>
+<pre><code class="language-sql">WITH s AS (
+    SELECT f.amount, c.city AS city_at_sale, cur.city AS city_now
+    FROM fact_sales f
+    JOIN dim_customer c   ON c.customer_key = f.customer_key
+    JOIN dim_customer cur ON cur.customer_id = c.customer_id AND cur.is_current
+)
+SELECT city, SUM(was) AS revenue_as_was, SUM(now) AS revenue_as_is
+FROM (SELECT city_at_sale AS city, amount AS was, 0 AS now FROM s
+      UNION ALL
+      SELECT city_now, 0, amount FROM s)
+GROUP BY city
+ORDER BY city
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>city</th>
+<th>revenue_as_was</th>
+<th>revenue_as_is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Da Nang</td>
+<td>2,517.00</td>
+<td>3,130.00</td>
+</tr>
+<tr>
+<td>HCMC</td>
+<td>1,489.00</td>
+<td>1,489.00</td>
+</tr>
+<tr>
+<td>Hanoi</td>
+<td>1,280.00</td>
+<td>667.00</td>
+</tr>
+</tbody>
+</table></div>
+<p>C002 bought 613.00 while living in Hanoi and 1,459.00 after moving. "As was" credits the 613.00 to Hanoi, where the sales happened; "as is", which is what a type 1 overwrite would give, moves it to Da Nang and Hanoi's revenue drops from 1,280.00 to 667.00. Neither is wrong, they answer different questions, but only type 2 can answer both. A type 1 dimension has lost the old city for good.</p>
+<h2>Conformed dimensions</h2>
+<p>When a second process, say returns, gets its own fact table, it should join to the same <code>dim_date</code>, <code>dim_product</code> and <code>dim_customer</code>, with the same keys and the same labels. These shared tables are <strong>conformed dimensions</strong>. They are what makes it possible to put sales and returns side by side by month and category and trust that "Electronics" and "March" mean the same thing in both. Two teams each building their own product dimension, with slightly different category names, is how two dashboards end up disagreeing.</p>
+<h2>The date dimension</h2>
+<p>Almost every fact has a date, and almost every report groups by some calendar attribute: month, ISO week, weekday, holiday, fiscal quarter. Computing those in every query is repetitive and error-prone, so the warehouse holds one row per calendar day, generated rather than loaded:</p>
+<pre><code class="language-sql">INSERT INTO dim_date
+SELECT d::DATE, year(d), month(d), isodow(d), isodow(d) &gt;= 6
+FROM range(DATE '2024-01-01', DATE '2024-04-01', INTERVAL 1 DAY) AS t(d);
+</code></pre>
+<p>This gives 91 rows (2024 is a leap year). Generating every day, not just days with sales, matters: a report of daily sales joined from the date dimension shows zero-sales days as rows instead of silently skipping them. Attributes that cannot be computed, such as public holidays or a company's fiscal calendar, are added as columns once.</p>
+<h2>Constraints as data tests</h2>
+<p>The schema can reject bad rows itself. The fact table in the example declares a composite primary key at the grain, a foreign key to each dimension, and CHECK rules on the measures:</p>
+<pre><code class="language-sql">CREATE TABLE fact_sales (                      -- grain: one row per order line
+    order_id     INTEGER NOT NULL,
+    line_no      INTEGER NOT NULL,
+    date_key     DATE    NOT NULL REFERENCES dim_date (date_key),
+    product_key  INTEGER NOT NULL REFERENCES dim_product (product_key),
+    customer_key INTEGER NOT NULL REFERENCES dim_customer (customer_key),
+    quantity     INTEGER NOT NULL CHECK (quantity &gt; 0),
+    amount       DECIMAL(10, 2) NOT NULL CHECK (amount &gt;= 0),
+    PRIMARY KEY (order_id, line_no)
+);
+</code></pre>
+<p>Trying four bad inserts against it (<code>con</code> is the DuckDB connection holding the schema):</p>
+<pre><code class="language-python">import duckdb
+
+bad_rows = {
+    &quot;unknown product&quot;: &quot;INSERT INTO fact_sales VALUES (9001, 1, DATE '2024-03-01', 99, 1, 1, 3.00)&quot;,
+    &quot;zero quantity&quot;:   &quot;INSERT INTO fact_sales VALUES (9002, 1, DATE '2024-03-01', 1, 1, 0, 0.00)&quot;,
+    &quot;duplicate line&quot;:  &quot;INSERT INTO fact_sales SELECT * FROM fact_sales LIMIT 1&quot;,
+    &quot;date outside dim&quot;: &quot;INSERT INTO fact_sales VALUES (9003, 1, DATE '2025-01-01', 1, 1, 1, 3.00)&quot;,
+}
+for name, sql in bad_rows.items():
+    try:
+        con.execute(sql)
+        print(f&quot;{name:17s} accepted (a missing rule)&quot;)
+    except duckdb.ConstraintException as e:
+        rule = &quot;foreign key&quot; if &quot;foreign key&quot; in str(e) else &quot;CHECK&quot; if &quot;CHECK&quot; in str(e) else &quot;primary key&quot;
+        print(f&quot;{name:17s} rejected by {rule}&quot;)
+</code></pre>
+<pre><code class="language-text">unknown product   rejected by foreign key
+zero quantity     rejected by CHECK
+duplicate line    rejected by primary key
+date outside dim  rejected by foreign key
+</code></pre>
+<p>The fact table still has 160 rows. The last case is a bonus of the date dimension: a date outside the calendar, often a typo for the wrong year, fails the foreign key.</p>
+<p>Two caveats. First, constraints only see one row or one key at a time. Rules about sets of rows need queries. For a type 2 dimension, for example: exactly one current version per customer, and no overlapping validity ranges. Also, every staging row must reach the fact table, because the inner join in the load above silently drops an order whose date falls outside every version of its customer.</p>
+<pre><code class="language-python">checks = {
+    &quot;every staging line loaded&quot;:
+        &quot;SELECT (SELECT COUNT(*) FROM stg_orders) - (SELECT COUNT(*) FROM fact_sales)&quot;,
+    &quot;one current version per customer&quot;:
+        &quot;SELECT COUNT(*) FROM (SELECT customer_id FROM dim_customer GROUP BY customer_id &quot;
+        &quot;HAVING SUM(CASE WHEN is_current THEN 1 ELSE 0 END) &lt;&gt; 1)&quot;,
+    &quot;versions do not overlap&quot;:
+        &quot;SELECT COUNT(*) FROM dim_customer a JOIN dim_customer b ON a.customer_id = b.customer_id &quot;
+        &quot;AND a.customer_key &lt; b.customer_key AND a.valid_from &lt;= b.valid_to AND b.valid_from &lt;= a.valid_to&quot;,
+}
+for name, sql in checks.items():
+    bad = con.sql(sql).fetchone()[0]
+    print(f&quot;{name:34s} {'ok' if bad == 0 else f'FAIL ({bad})'}&quot;)
+</code></pre>
+<p>All three print <code>ok</code> here. Second, many cloud warehouses accept primary and foreign key declarations but do not enforce them (Snowflake and BigQuery treat them as informational). There, the same rules have to run as tests after each load; in dbt, for example, as the built-in <code>unique</code>, <code>not_null</code> and <code>relationships</code> tests.</p>
+<h2>Querying the star</h2>
+<p>With the model in place, the question from the introduction is one join per dimension and a <code>GROUP BY</code>:</p>
+<pre><code class="language-sql">SELECT d.month, p.category,
+       SUM(f.amount)               AS revenue,
+       COUNT(DISTINCT f.order_id)  AS orders
+FROM fact_sales f
+JOIN dim_date    d USING (date_key)
+JOIN dim_product p USING (product_key)
+GROUP BY d.month, p.category
+ORDER BY d.month, p.category
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>month</th>
+<th>category</th>
+<th>revenue</th>
+<th>orders</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Electronics</td>
+<td>1,120.00</td>
+<td>17</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Stationery</td>
+<td>163.00</td>
+<td>19</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Electronics</td>
+<td>1,599.00</td>
+<td>15</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Stationery</td>
+<td>109.00</td>
+<td>13</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Electronics</td>
+<td>2,127.00</td>
+<td>25</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Stationery</td>
+<td>168.00</td>
+<td>22</td>
+</tr>
+</tbody>
+</table></div>
+<p>Note the <code>orders</code> column: an order with one Electronics line and one Stationery line counts in both rows, so the column does not add up to the number of orders. Counts of distinct things are non-additive, like rates.</p>
+<h2>In my COVID-19 pipeline</h2>
+<p>The warehouse in my COVID-19 forecasting project is a DuckDB star schema with two dimensions and one fact table. Its grain is one row per state per day, and <code>fact_state_daily</code> holds 50,541 rows with a composite primary key (<code>state_key</code>, <code>date_key</code>) and a foreign key to each dimension. <code>dim_state</code> has an integer surrogate key plus the two natural keys from the source (<code>location_key</code> such as US_FL, and <code>state_code</code> such as FL), both declared UNIQUE, and a CHECK that population is positive. The Census region is a column of <code>dim_state</code>, not a separate table, which keeps the schema a star. <code>dim_date</code> uses the date itself as its key and carries the year, month, Monday-based week start, ISO weekday, the epidemic wave and an analysis-period flag.</p>
+<p>The CHECK constraints encode domain rules: daily confirmed cases, deaths and tests must be zero or more, and the vaccination percentages and test positivity must lie between 0 and 100. Two of the warehouse's pytest tests rely on this: one inserts a duplicate row, the other sets a daily count to −1, and both expect the database to refuse. The measures also show the additivity rules in practice. Patients currently in hospital is a stock, so the national view sums it across states for each day but never across days, and per-100,000 rates are computed from summed counts and summed populations. <code>dim_state</code> keeps the last value seen for each state with no history, which is type 1 behaviour. The SQL views were reconciled column by column against the original notebook's CSV outputs: 20 columns match, largest relative difference 4.6e-13.</p>
+<h2>Common mistakes</h2>
+<ul>
+<li><strong>No stated grain.</strong> If nobody can say in one sentence what a fact row is, someone will join a monthly table to a daily one and multiply totals.</li>
+<li><strong>Averaging rates.</strong> Store numerators and denominators; compute ratios after summing.</li>
+<li><strong>Summing a stock over time.</strong> Hospital occupancy or account balances summed over 30 days are 30 times too large.</li>
+<li><strong>Type 1 by accident.</strong> An <code>UPDATE</code> on a dimension rewrites history for every past fact. Decide per attribute.</li>
+<li><strong>A type 2 lookup on the load date instead of the event date.</strong> Facts then attach to whichever version was current when the pipeline ran.</li>
+<li><strong>Inner joins that drop facts.</strong> A fact whose dimension member is missing disappears from every total. Use an "unknown" member, or count rows before and after the join.</li>
+<li><strong>Dimensions built separately by each team.</strong> Without conformed dimensions, cross-process reports cannot be trusted.</li>
+</ul>
+<h2>When not to use it</h2>
+<p>A star schema is for analytical reads. The application that takes orders should stay normalised. For a small dataset that one analyst explores once, a single wide table, or a pandas DataFrame, is simpler; modern columnar engines also handle wide denormalised tables well, and some teams prefer one wide table per use case built from the star. Type 2 dimensions add real complexity, the versioning and the date-range lookup, so use them only for attributes whose history someone will actually analyse. And other warehouse methods exist for other needs (for example, raw-history layers that keep every source change); the star is usually the layer analysts and BI tools read, not necessarily the only layer.</p>
+<h2>Checklist</h2>
+<ol>
+<li>Write the grain of each fact table as one sentence.</li>
+<li>List the measures and mark each additive, semi-additive or non-additive.</li>
+<li>Give dimensions surrogate keys and keep the natural key as a column.</li>
+<li>For each dimension attribute, decide type 1 or type 2, and write the reason down.</li>
+<li>Generate a date dimension covering the full range, one row per day.</li>
+<li>Declare PK, FK, NOT NULL and CHECK where the engine enforces them; write tests where it does not.</li>
+<li>Check row counts from staging to fact after every load.</li>
+<li>Share dimensions across fact tables instead of copying them.</li>
+</ol>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="k-data-quality.html"><span>Next note</span><b>Data-quality checks: what to test, what should stop the pipeline, and how to load safely</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Kỹ thuật dữ liệu</p>
+      <h1>Mô hình hóa dữ liệu cho phân tích: grain, fact, dimension và lược đồ hình sao</h1>
+      <p class="lede">Vì sao bảng cho phân tích có hình dạng khác bảng của ứng dụng, cách thiết kế star schema bắt đầu từ grain, cách surrogate key và dimension type 2 giữ lịch sử cho đúng, và cách ràng buộc đóng vai trò kiểm thử dữ liệu, kèm một star schema nhỏ dựng và truy vấn trong DuckDB.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>12 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Cơ sở dữ liệu của một ứng dụng bán hàng được dựng để nhận đơn: một bảng khách hàng, một bảng sản phẩm, một bảng đơn hàng, một bảng dòng đơn hàng, mỗi thay đổi ghi vào đúng một chỗ. Rồi có người hỏi "doanh thu theo tháng và theo nhóm sản phẩm, chia theo thành phố khách đang sống <em>vào lúc mua</em>". Trả lời câu này từ các bảng của ứng dụng nghĩa là bốn, năm phép join, phải đoán nên dùng ngày nào, và không còn dấu vết khách sống ở đâu tháng trước, vì ứng dụng đã ghi đè. Mô hình hóa dữ liệu cho phân tích là việc sắp xếp lại dữ liệu đó để những câu hỏi như vậy ngắn, nhanh và lần nào cũng cho cùng một đáp án.</p>
+<p>Bài này nói về cách làm chuẩn, mô hình hóa chiều (dimensional modelling) theo mô tả của Kimball và Ross trong <em>The Data Warehouse Toolkit</em>, và dựng một ví dụ nhỏ trong DuckDB. Mọi kết quả truy vấn trong bài là output thật của ví dụ đó.</p>
+<h2>OLTP và OLAP: hai việc, hai hình dạng</h2>
+<p>Hệ OLTP (online transaction processing, xử lý giao dịch) vận hành công việc kinh doanh; hệ OLAP (online analytical processing, xử lý phân tích) phân tích nó. Hai loại khác nhau ở gần như mọi mặt:</p>
+<ul>
+<li><strong>Việc thường làm.</strong> OLTP: thêm hoặc sửa một đơn hàng. OLAP: quét một năm đơn hàng, nhóm và cộng.</li>
+<li><strong>Số dòng mỗi truy vấn.</strong> OLTP: vài dòng, tìm theo khóa. OLAP: hàng nghìn đến hàng tỉ.</li>
+<li><strong>Rủi ro chính.</strong> OLTP: một thông tin lưu hai nơi và chỉ được sửa ở một nơi. OLAP: tổng sai, quét chậm, mất lịch sử.</li>
+<li><strong>Mục tiêu thiết kế.</strong> OLTP: mỗi thông tin lưu một lần (chuẩn hóa). OLAP: dễ và nhanh khi tổng hợp (mô hình chiều).</li>
+<li><strong>Lịch sử.</strong> OLTP: thường chỉ có trạng thái hiện tại. OLAP: giữ thay đổi theo thời gian một cách có chủ đích.</li>
+</ul>
+<p>Hai hình dạng không cái nào tốt hơn cái nào; chúng phục vụ những kiểu đọc và ghi khác nhau. Kho dữ liệu thường được nạp từ các hệ OLTP, nên mô hình phân tích nằm phía sau một mô hình đã chuẩn hóa.</p>
+<h2>Chuẩn hóa, nói ngắn</h2>
+<p>Chuẩn hóa được định nghĩa qua phụ thuộc hàm. Một tập cột <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi></mrow><annotation encoding="application/x-tex">X</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span></span></span></span> xác định cột <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi></mrow><annotation encoding="application/x-tex">Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>, viết là <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi><mo>→</mo><mi>Y</mi></mrow><annotation encoding="application/x-tex">X \to Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>, khi</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>t</mi><mn>1</mn></msub><mo stretchy="false">[</mo><mi>X</mi><mo stretchy="false">]</mo><mo>=</mo><msub><mi>t</mi><mn>2</mn></msub><mo stretchy="false">[</mo><mi>X</mi><mo stretchy="false">]</mo><mtext>  </mtext><mo>⇒</mo><mtext>  </mtext><msub><mi>t</mi><mn>1</mn></msub><mo stretchy="false">[</mo><mi>Y</mi><mo stretchy="false">]</mo><mo>=</mo><msub><mi>t</mi><mn>2</mn></msub><mo stretchy="false">[</mo><mi>Y</mi><mo stretchy="false">]</mo><mspace width="1em"/><mtext>for every pair of rows </mtext><msub><mi>t</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>t</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">t_1[X] = t_2[X] \;\Rightarrow\; t_1[Y] = t_2[Y] \quad \text{for every pair of rows } t_1, t_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⇒</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">[</span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span><span class="mclose">]</span><span class="mspace" style="margin-right:1em;"></span><span class="mord text"><span class="mord">for every pair of rows </span></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span></span></div>
+<p>tức là với mọi cặp dòng <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>t</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>t</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">t_1, t_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8095em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>, hai dòng giống nhau ở <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi></mrow><annotation encoding="application/x-tex">X</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">X</span></span></span></span> thì phải giống nhau ở <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Y</mi></mrow><annotation encoding="application/x-tex">Y</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">Y</span></span></span></span>. Trong bảng dòng đơn hàng có khóa (order_id, line_no), <code>customer_id → city</code> đúng: mỗi khách có một thành phố.</p>
+<ul>
+<li><strong>1NF.</strong> Mỗi ô chứa một giá trị nguyên tố: không có danh sách kiểu "P-01, P-03" trong một cột, không có nhóm lặp như <code>product1</code>, <code>product2</code>.</li>
+<li><strong>2NF.</strong> Đạt 1NF, và không cột không-khóa nào chỉ phụ thuộc vào một phần của khóa ghép. <code>order_date</code> chỉ phụ thuộc <code>order_id</code>, không phụ thuộc cả (order_id, line_no), nên nó thuộc về bảng đơn hàng.</li>
+<li><strong>3NF.</strong> Đạt 2NF, và không cột không-khóa nào phụ thuộc vào một cột không-khóa khác. <code>city</code> phụ thuộc <code>customer_id</code>, vốn không phải khóa của bảng dòng đơn hàng, nên nó thuộc về bảng khách hàng.</li>
+</ul>
+<p>Một câu dễ nhớ: mọi cột không-khóa phụ thuộc vào khóa, toàn bộ khóa, và không gì khác ngoài khóa. Cái được là mỗi thông tin nằm ở một chỗ, nên một lần sửa không thể để lại hai phiên bản mâu thuẫn. Cái giá, khi làm phân tích, là join: câu hỏi nào cũng phải ráp lại cả chuỗi bảng.</p>
+<h2>Mô hình chiều bắt đầu từ grain</h2>
+<p>Quy trình thiết kế của Kimball có bốn bước: chọn quy trình nghiệp vụ, khai báo grain, xác định các dimension, xác định các fact. Bước thứ hai là bước hay bị bỏ qua, và cũng là bước quan trọng nhất.</p>
+<p><strong>Grain</strong> là một câu nói rõ một dòng của bảng fact đại diện cho cái gì. "Một dòng cho mỗi dòng đơn hàng." "Một dòng cho mỗi bang mỗi ngày." "Một dòng cho mỗi tài khoản vào cuối mỗi tháng." Mọi thứ khác đi theo grain: dimension nào gắn được (sản phẩm gắn được vào dòng đơn hàng, không gắn được vào số dư tài khoản cuối tháng), measure nào có nghĩa, và khóa chính là gì. Một bảng fact trộn nhiều grain, ví dụ dòng theo ngày lẫn dòng điều chỉnh theo tháng trong cùng một bảng, sẽ bị đếm trùng ngay khi có người cộng nó lại.</p>
+<p>Sau đó là hai loại bảng:</p>
+<ul>
+<li><strong>Bảng fact</strong> chứa các phép đo của quy trình ở đúng grain đã khai báo, cộng các khóa ngoại trỏ tới dimension. Bảng dài và hẹp.</li>
+<li><strong>Bảng dimension</strong> chứa ngữ cảnh để lọc, nhóm và đặt nhãn: ngày, sản phẩm, khách hàng, địa điểm. Bảng ngắn và rộng, nhiều cột mô tả bằng chữ.</li>
+</ul>
+<p>Measure có ba loại, và sự khác nhau quyết định cách cộng chúng:</p>
+<ul>
+<li>Measure <strong>cộng được (additive)</strong>, như số lượng hay doanh thu, cộng được theo mọi dimension.</li>
+<li>Measure <strong>cộng được một phần (semi-additive)</strong>, như số dư tài khoản hay số bệnh nhân đang nằm viện hôm nay, cộng được theo một số dimension (tài khoản, bang) nhưng không cộng theo thời gian. Theo thời gian thì lấy trung bình hoặc giá trị cuối.</li>
+<li>Measure <strong>không cộng được (non-additive)</strong>, như tỉ lệ và phần trăm, không cộng được chút nào. Hãy lưu tử số và mẫu số, rồi chia sau khi tổng hợp:</li>
+</ul>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mtext>rate</mtext><mo>=</mo><mfrac><mrow><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>d</mi><mi>i</mi></msub></mrow><mrow><munder><mo>∑</mo><mi>i</mi></munder><msub><mi>p</mi><mi>i</mi></msub></mrow></mfrac><mtext>  </mtext><mo mathvariant="normal">≠</mo><mtext>  </mtext><mfrac><mn>1</mn><mi>n</mi></mfrac><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mfrac><msub><mi>d</mi><mi>i</mi></msub><msub><mi>p</mi><mi>i</mi></msub></mfrac></mrow><annotation encoding="application/x-tex">\text{rate} = \frac{\sum_{i} d_i}{\sum_{i} p_i} \;\ne\; \frac{1}{n} \sum_{i=1}^{n} \frac{d_i}{p_i}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord text"><span class="mord">rate</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.4254em;vertical-align:-0.9857em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4397em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mop"><span class="mop op-symbol small-op" style="position:relative;top:0em;">∑</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.162em;"><span style="top:-2.4003em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2997em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.6897em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mop"><span class="mop op-symbol small-op" style="position:relative;top:0em;">∑</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.162em;"><span style="top:-2.4003em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2997em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.9857em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel"><span class="mord katex-vbox"><span class="katex-thinbox"><span class="rlap"><span class="katex-strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="katex-inner"><span class="mord"><span class="mrel"></span></span></span><span class="katex-fix"></span></span></span></span></span><span class="mspace nobreak"></span><span class="mrel">=</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.9291em;vertical-align:-1.2777em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">n</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.6514em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">n</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.2777em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.8804em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span></span></span></span></span></div>
+<p>trong đó <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">d_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> chẳng hạn là số ca tử vong ở bang <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi></mrow><annotation encoding="application/x-tex">i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6595em;"></span><span class="mord mathnormal">i</span></span></span></span>, <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>p</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">p_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal">p</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là dân số của bang đó và <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>n</mi></mrow><annotation encoding="application/x-tex">n</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span> là số bang. Vế trái là tỉ lệ toàn quốc; vế phải là trung bình các tỉ lệ của từng bang, trong đó một bang nhỏ có trọng số ngang một bang lớn.</p>
+<h2>Lược đồ hình sao và hình bông tuyết</h2>
+<p>Trong <strong>lược đồ hình sao (star schema)</strong>, bảng fact nằm giữa và mỗi dimension nối thẳng vào nó bằng một khóa. Ví dụ trong bài có một bảng fact và ba dimension.</p>
+<figure><img loading="lazy" alt="Sơ đồ star schema: bảng fact_sales màu xanh dương ở giữa với order_id và line_no làm khóa chính, các khóa ngoại date_key, product_key và customer_key, các measure quantity và amount, nối bằng các đường tới ba bảng dimension màu xanh lá là dim_date, dim_product và dim_customer." src="../assets/notes/k-data-modeling-1-vi.png"><figcaption>Hình 1. Star schema: mọi dimension chỉ cách bảng fact một phép join, và grain của bảng fact là một dòng cho mỗi dòng đơn hàng.</figcaption></figure>
+<p><strong>Lược đồ hình bông tuyết (snowflake schema)</strong> chuẩn hóa thêm các dimension: nhóm sản phẩm tách ra bảng riêng, thành phố của khách tách ra bảng khác.</p>
+<figure><img loading="lazy" alt="Sơ đồ snowflake schema: fact_sales nối với dim_product và dim_customer, hai bảng này lại nối tiếp tới các bảng con màu xám dim_category và dim_city, nên muốn lấy nhóm sản phẩm hay vùng phải qua hai phép join." src="../assets/notes/k-data-modeling-2-vi.png"><figcaption>Hình 2. Snowflake schema: cùng mô hình nhưng dimension được tách thành bảng con, tiết kiệm chút dung lượng và tốn thêm một phép join cho mỗi câu hỏi.</figcaption></figure>
+<p>Snowflake bớt được chữ lặp lại và giữ phân cấp ở một chỗ, nhưng truy vấn nào nhóm theo nhóm sản phẩm cũng cần thêm một phép join, và công cụ BI lẫn người đọc thấy star dễ hơn. Bảng dimension nhỏ so với bảng fact, nên dung lượng tiết kiệm được thường không đáng kể. Lựa chọn mặc định phổ biến là star, chỉ tách kiểu snowflake khi một dimension con lớn hoặc được dùng chung.</p>
+<h2>Surrogate key</h2>
+<p><strong>Khóa tự nhiên (natural key)</strong> đến từ hệ thống nguồn: mã SKU, mã khách hàng, mã bang. <strong>Khóa thay thế (surrogate key)</strong> là một số nguyên do kho dữ liệu tự cấp, không mang ý nghĩa gì. Dimension dùng surrogate key làm khóa chính và giữ natural key như một cột thường, vì bốn lý do:</p>
+<ul>
+<li>Hệ thống nguồn có thể dùng lại hoặc đổi định dạng natural key; kho dữ liệu không nên vỡ theo.</li>
+<li>Một dimension type 2 (ở dưới) lưu nhiều phiên bản của cùng một khách, nên natural key không còn duy nhất.</li>
+<li>Nó cho phép có một dòng "không xác định" rõ ràng, dành cho các fact đến trước khi thành viên dimension của chúng có mặt, thay vì bỏ rơi chúng.</li>
+<li>Join bằng số nguyên gọn và nhanh.</li>
+</ul>
+<p>Dimension ngày là ngoại lệ thường gặp: bản thân ngày đã là một khóa ổn định và có nghĩa, nên nhiều thiết kế dùng thẳng ngày làm khóa.</p>
+<h2>Slowly changing dimension: type 1 và type 2</h2>
+<p>Khách chuyển nhà, sản phẩm đổi nhóm. Chính sách slowly changing dimension (SCD) quyết định lịch sử ra sao khi một thuộc tính thay đổi.</p>
+<ul>
+<li><strong>Type 1: ghi đè.</strong> Sửa thẳng dòng đó. Đơn giản, nhưng mọi fact trong quá khứ giờ được báo cáo theo giá trị mới. Hợp với việc sửa lỗi (tên viết sai chính tả) và với những thuộc tính không ai phân tích theo lịch sử.</li>
+<li><strong>Type 2: thêm phiên bản.</strong> Đóng dòng hiện tại bằng cách đặt ngày kết thúc, rồi thêm một dòng mới với surrogate key mới. Các fact cũ vẫn trỏ vào phiên bản cũ, nên báo cáo cho thấy thế giới như nó đã từng là.</li>
+</ul>
+<p>Trong ví dụ, khách C002 chuyển từ Hanoi đến Da Nang ngày 15/02/2024. Bảng là <code>dim_customer</code>:</p>
+<pre><code class="language-sql">CREATE TABLE dim_customer (
+    customer_key INTEGER PRIMARY KEY,          -- surrogate key, one per version
+    customer_id  VARCHAR NOT NULL,             -- natural key, repeats across versions
+    city         VARCHAR NOT NULL,
+    valid_from   DATE NOT NULL,
+    valid_to     DATE NOT NULL,                -- 9999-12-31 for the current version
+    is_current   BOOLEAN NOT NULL,
+    UNIQUE (customer_id, valid_from)
+);
+</code></pre>
+<p>Thay đổi type 2 gồm hai câu lệnh:</p>
+<pre><code class="language-sql">UPDATE dim_customer SET valid_to = DATE '2024-02-14', is_current = FALSE
+WHERE customer_id = 'C002' AND is_current;
+INSERT INTO dim_customer VALUES (5, 'C002', 'Da Nang', DATE '2024-02-15', DATE '9999-12-31', TRUE);
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>customer_key</th>
+<th>customer_id</th>
+<th>city</th>
+<th>valid_from</th>
+<th>valid_to</th>
+<th>is_current</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>C001</td>
+<td>HCMC</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>2</td>
+<td>C002</td>
+<td>Hanoi</td>
+<td>2024-01-01</td>
+<td>2024-02-14</td>
+<td>False</td>
+</tr>
+<tr>
+<td>5</td>
+<td>C002</td>
+<td>Da Nang</td>
+<td>2024-02-15</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>3</td>
+<td>C003</td>
+<td>Da Nang</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+<tr>
+<td>4</td>
+<td>C004</td>
+<td>Hanoi</td>
+<td>2024-01-01</td>
+<td>9999-12-31</td>
+<td>True</td>
+</tr>
+</tbody>
+</table></div>
+<p>Khi nạp fact, mỗi dòng đơn hàng phải chọn đúng phiên bản còn hiệu lực vào ngày của nó. Phép tra cứu này là phần dễ sai nhất của type 2:</p>
+<pre><code class="language-sql">INSERT INTO fact_sales
+SELECT o.order_id, o.line_no, CAST(o.order_date AS DATE), p.product_key, c.customer_key,
+       o.quantity, o.quantity * o.unit_price
+FROM stg_orders o
+JOIN dim_product  p ON p.sku = o.sku
+JOIN dim_customer c ON c.customer_id = o.customer_id
+                   AND CAST(o.order_date AS DATE) BETWEEN c.valid_from AND c.valid_to;
+</code></pre>
+<p><code>stg_orders</code> chứa 160 dòng đơn hàng mô phỏng từ 01/01/2024 đến 31/03/2024 (seed cố định), chỉ có natural key. Cả 160 dòng đều được nạp. Giờ cùng một doanh thu có thể báo cáo theo hai cách:</p>
+<pre><code class="language-sql">WITH s AS (
+    SELECT f.amount, c.city AS city_at_sale, cur.city AS city_now
+    FROM fact_sales f
+    JOIN dim_customer c   ON c.customer_key = f.customer_key
+    JOIN dim_customer cur ON cur.customer_id = c.customer_id AND cur.is_current
+)
+SELECT city, SUM(was) AS revenue_as_was, SUM(now) AS revenue_as_is
+FROM (SELECT city_at_sale AS city, amount AS was, 0 AS now FROM s
+      UNION ALL
+      SELECT city_now, 0, amount FROM s)
+GROUP BY city
+ORDER BY city
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>city</th>
+<th>revenue_as_was</th>
+<th>revenue_as_is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Da Nang</td>
+<td>2.517,00</td>
+<td>3.130,00</td>
+</tr>
+<tr>
+<td>HCMC</td>
+<td>1.489,00</td>
+<td>1.489,00</td>
+</tr>
+<tr>
+<td>Hanoi</td>
+<td>1.280,00</td>
+<td>667,00</td>
+</tr>
+</tbody>
+</table></div>
+<p>C002 mua 613,00 khi còn sống ở Hanoi và 1.459,00 sau khi chuyển đi. Cách "như đã từng" (as was) ghi 613,00 cho Hanoi, nơi giao dịch xảy ra; cách "như hiện tại" (as is), cũng là kết quả mà ghi đè type 1 sẽ cho, chuyển số đó sang Da Nang và doanh thu của Hanoi giảm từ 1.280,00 xuống 667,00. Không cách nào sai, chúng trả lời hai câu hỏi khác nhau, nhưng chỉ type 2 trả lời được cả hai. Dimension type 1 đã mất thành phố cũ vĩnh viễn.</p>
+<h2>Conformed dimension</h2>
+<p>Khi một quy trình thứ hai, ví dụ trả hàng, có bảng fact riêng, nó nên nối vào cùng <code>dim_date</code>, <code>dim_product</code> và <code>dim_customer</code>, cùng khóa và cùng nhãn. Những bảng dùng chung này là <strong>conformed dimension</strong>. Nhờ chúng mới đặt được doanh số và trả hàng cạnh nhau theo tháng và nhóm sản phẩm, và tin rằng "Electronics" hay "tháng 3" mang cùng một nghĩa ở cả hai bên. Hai nhóm tự dựng hai dimension sản phẩm riêng, với tên nhóm hơi khác nhau, chính là cách hai dashboard cho ra số không khớp.</p>
+<h2>Dimension ngày</h2>
+<p>Gần như fact nào cũng có ngày, và gần như báo cáo nào cũng nhóm theo một thuộc tính lịch: tháng, tuần ISO, thứ trong tuần, ngày lễ, quý tài chính. Tính những thứ này trong mọi truy vấn vừa lặp lại vừa dễ sai, nên kho dữ liệu giữ một dòng cho mỗi ngày lịch, được sinh ra chứ không phải nạp vào:</p>
+<pre><code class="language-sql">INSERT INTO dim_date
+SELECT d::DATE, year(d), month(d), isodow(d), isodow(d) &gt;= 6
+FROM range(DATE '2024-01-01', DATE '2024-04-01', INTERVAL 1 DAY) AS t(d);
+</code></pre>
+<p>Kết quả là 91 dòng (2024 là năm nhuận). Sinh đủ mọi ngày, không chỉ những ngày có bán hàng, là quan trọng: báo cáo doanh số theo ngày đi từ dimension ngày sẽ hiện những ngày không bán được gì thành dòng, thay vì lặng lẽ bỏ qua. Những thuộc tính không tính được, như ngày nghỉ lễ hay lịch tài chính của công ty, được thêm thành cột một lần.</p>
+<h2>Ràng buộc như kiểm thử dữ liệu</h2>
+<p>Bản thân lược đồ có thể từ chối dòng xấu. Bảng fact trong ví dụ khai báo khóa chính ghép đúng theo grain, khóa ngoại tới từng dimension, và quy tắc CHECK cho các measure:</p>
+<pre><code class="language-sql">CREATE TABLE fact_sales (                      -- grain: one row per order line
+    order_id     INTEGER NOT NULL,
+    line_no      INTEGER NOT NULL,
+    date_key     DATE    NOT NULL REFERENCES dim_date (date_key),
+    product_key  INTEGER NOT NULL REFERENCES dim_product (product_key),
+    customer_key INTEGER NOT NULL REFERENCES dim_customer (customer_key),
+    quantity     INTEGER NOT NULL CHECK (quantity &gt; 0),
+    amount       DECIMAL(10, 2) NOT NULL CHECK (amount &gt;= 0),
+    PRIMARY KEY (order_id, line_no)
+);
+</code></pre>
+<p>Thử bốn lệnh chèn dòng xấu (<code>con</code> là kết nối DuckDB đang giữ lược đồ):</p>
+<pre><code class="language-python">import duckdb
+
+bad_rows = {
+    &quot;unknown product&quot;: &quot;INSERT INTO fact_sales VALUES (9001, 1, DATE '2024-03-01', 99, 1, 1, 3.00)&quot;,
+    &quot;zero quantity&quot;:   &quot;INSERT INTO fact_sales VALUES (9002, 1, DATE '2024-03-01', 1, 1, 0, 0.00)&quot;,
+    &quot;duplicate line&quot;:  &quot;INSERT INTO fact_sales SELECT * FROM fact_sales LIMIT 1&quot;,
+    &quot;date outside dim&quot;: &quot;INSERT INTO fact_sales VALUES (9003, 1, DATE '2025-01-01', 1, 1, 1, 3.00)&quot;,
+}
+for name, sql in bad_rows.items():
+    try:
+        con.execute(sql)
+        print(f&quot;{name:17s} accepted (a missing rule)&quot;)
+    except duckdb.ConstraintException as e:
+        rule = &quot;foreign key&quot; if &quot;foreign key&quot; in str(e) else &quot;CHECK&quot; if &quot;CHECK&quot; in str(e) else &quot;primary key&quot;
+        print(f&quot;{name:17s} rejected by {rule}&quot;)
+</code></pre>
+<pre><code class="language-text">unknown product   rejected by foreign key
+zero quantity     rejected by CHECK
+duplicate line    rejected by primary key
+date outside dim  rejected by foreign key
+</code></pre>
+<p>Bảng fact vẫn còn 160 dòng. Trường hợp cuối là lợi ích phụ của dimension ngày: một ngày nằm ngoài lịch, thường là gõ nhầm năm, sẽ vi phạm khóa ngoại.</p>
+<p>Có hai lưu ý. Thứ nhất, ràng buộc chỉ nhìn một dòng hoặc một khóa mỗi lần. Quy tắc về tập nhiều dòng cần truy vấn. Với dimension type 2 chẳng hạn: mỗi khách có đúng một phiên bản hiện tại, và các khoảng hiệu lực không chồng nhau. Ngoài ra, mọi dòng staging phải đến được bảng fact, vì phép inner join trong lệnh nạp ở trên lặng lẽ bỏ mất một đơn hàng có ngày nằm ngoài mọi phiên bản của khách đó.</p>
+<pre><code class="language-python">checks = {
+    &quot;every staging line loaded&quot;:
+        &quot;SELECT (SELECT COUNT(*) FROM stg_orders) - (SELECT COUNT(*) FROM fact_sales)&quot;,
+    &quot;one current version per customer&quot;:
+        &quot;SELECT COUNT(*) FROM (SELECT customer_id FROM dim_customer GROUP BY customer_id &quot;
+        &quot;HAVING SUM(CASE WHEN is_current THEN 1 ELSE 0 END) &lt;&gt; 1)&quot;,
+    &quot;versions do not overlap&quot;:
+        &quot;SELECT COUNT(*) FROM dim_customer a JOIN dim_customer b ON a.customer_id = b.customer_id &quot;
+        &quot;AND a.customer_key &lt; b.customer_key AND a.valid_from &lt;= b.valid_to AND b.valid_from &lt;= a.valid_to&quot;,
+}
+for name, sql in checks.items():
+    bad = con.sql(sql).fetchone()[0]
+    print(f&quot;{name:34s} {'ok' if bad == 0 else f'FAIL ({bad})'}&quot;)
+</code></pre>
+<p>Ở đây cả ba đều in <code>ok</code>. Thứ hai, nhiều kho dữ liệu trên cloud cho khai báo khóa chính và khóa ngoại nhưng không thực thi (Snowflake và BigQuery coi chúng chỉ là thông tin). Ở đó, cùng những quy tắc ấy phải chạy thành kiểm thử sau mỗi lần nạp; trong dbt chẳng hạn là các test có sẵn <code>unique</code>, <code>not_null</code> và <code>relationships</code>.</p>
+<h2>Truy vấn star schema</h2>
+<p>Khi đã có mô hình, câu hỏi ở đầu bài chỉ cần một phép join cho mỗi dimension và một <code>GROUP BY</code>:</p>
+<pre><code class="language-sql">SELECT d.month, p.category,
+       SUM(f.amount)               AS revenue,
+       COUNT(DISTINCT f.order_id)  AS orders
+FROM fact_sales f
+JOIN dim_date    d USING (date_key)
+JOIN dim_product p USING (product_key)
+GROUP BY d.month, p.category
+ORDER BY d.month, p.category
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>month</th>
+<th>category</th>
+<th>revenue</th>
+<th>orders</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Electronics</td>
+<td>1.120,00</td>
+<td>17</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Stationery</td>
+<td>163,00</td>
+<td>19</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Electronics</td>
+<td>1.599,00</td>
+<td>15</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Stationery</td>
+<td>109,00</td>
+<td>13</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Electronics</td>
+<td>2.127,00</td>
+<td>25</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Stationery</td>
+<td>168,00</td>
+<td>22</td>
+</tr>
+</tbody>
+</table></div>
+<p>Để ý cột <code>orders</code>: một đơn có một dòng Electronics và một dòng Stationery được đếm ở cả hai hàng, nên cột này cộng lại không ra tổng số đơn. Số đếm phần tử phân biệt là measure không cộng được, giống như tỉ lệ.</p>
+<h2>Trong pipeline COVID-19 của mình</h2>
+<p>Kho dữ liệu trong dự án dự báo COVID-19 của mình là một star schema trong DuckDB với hai dimension và một bảng fact. Grain là một dòng cho mỗi bang mỗi ngày, và <code>fact_state_daily</code> có 50.541 dòng với khóa chính ghép (<code>state_key</code>, <code>date_key</code>) và khóa ngoại tới từng dimension. <code>dim_state</code> có một surrogate key kiểu số nguyên cộng hai natural key từ nguồn (<code>location_key</code> như US_FL, và <code>state_code</code> như FL), cả hai được khai báo UNIQUE, và một CHECK yêu cầu dân số dương. Vùng theo Cục Điều tra Dân số Mỹ (Census region) là một cột của <code>dim_state</code>, không phải bảng riêng, nên lược đồ vẫn là hình sao. <code>dim_date</code> dùng chính ngày làm khóa và chứa năm, tháng, ngày đầu tuần (thứ Hai), thứ trong tuần theo ISO, đợt dịch và cờ thuộc giai đoạn phân tích.</p>
+<p>Các ràng buộc CHECK mã hóa quy tắc nghiệp vụ: số ca mắc, ca tử vong và số xét nghiệm mỗi ngày phải từ 0 trở lên, các tỉ lệ tiêm chủng và tỉ lệ xét nghiệm dương tính phải nằm trong khoảng 0 đến 100. Hai test pytest của phần kho dữ liệu dựa vào điều này: một test chèn một dòng trùng, test kia đặt một số đếm theo ngày thành −1, và cả hai đều chờ cơ sở dữ liệu từ chối. Các measure cũng cho thấy quy tắc cộng được trong thực tế. Số bệnh nhân đang nằm viện là một đại lượng tồn (stock), nên view toàn quốc cộng nó theo các bang cho từng ngày nhưng không bao giờ cộng theo các ngày, và tỉ lệ trên 100.000 dân được tính từ tổng số đếm chia tổng dân số. <code>dim_state</code> giữ giá trị cuối cùng thấy được cho mỗi bang, không có lịch sử, tức là hành vi type 1. Các view SQL được đối chiếu từng cột với các file CSV mà notebook gốc xuất ra: 20 cột khớp, chênh lệch tương đối lớn nhất là 4,6e-13.</p>
+<h2>Các lỗi hay gặp</h2>
+<ul>
+<li><strong>Không nói rõ grain.</strong> Nếu không ai nói được trong một câu một dòng fact là gì, sẽ có người join bảng theo tháng với bảng theo ngày và nhân tổng lên.</li>
+<li><strong>Lấy trung bình các tỉ lệ.</strong> Hãy lưu tử số và mẫu số; tính tỉ lệ sau khi cộng.</li>
+<li><strong>Cộng một đại lượng tồn theo thời gian.</strong> Số bệnh nhân nằm viện hay số dư tài khoản cộng qua 30 ngày sẽ lớn gấp 30 lần.</li>
+<li><strong>Type 1 do vô tình.</strong> Một lệnh <code>UPDATE</code> trên dimension viết lại lịch sử của mọi fact cũ. Hãy quyết định cho từng thuộc tính.</li>
+<li><strong>Tra cứu type 2 theo ngày nạp thay vì ngày phát sinh sự kiện.</strong> Khi đó fact gắn vào phiên bản nào đang hiện hành lúc pipeline chạy.</li>
+<li><strong>Inner join làm rơi fact.</strong> Fact nào thiếu thành viên dimension sẽ biến mất khỏi mọi tổng. Dùng một thành viên "không xác định", hoặc đếm số dòng trước và sau phép join.</li>
+<li><strong>Mỗi nhóm tự dựng dimension riêng.</strong> Không có conformed dimension thì báo cáo xuyên quy trình không đáng tin.</li>
+</ul>
+<h2>Khi nào không nên dùng</h2>
+<p>Star schema dành cho việc đọc để phân tích. Ứng dụng nhận đơn hàng nên giữ dạng chuẩn hóa. Với một bộ dữ liệu nhỏ mà một người phân tích khám phá một lần, một bảng rộng duy nhất hoặc một DataFrame pandas đơn giản hơn; các engine lưu theo cột hiện nay cũng xử lý tốt bảng rộng phi chuẩn hóa, và có nhóm thích dựng một bảng rộng cho mỗi nhu cầu từ star schema. Dimension type 2 thêm độ phức tạp thật, cả việc quản lý phiên bản lẫn phép tra cứu theo khoảng ngày, nên chỉ dùng cho những thuộc tính mà ai đó thực sự sẽ phân tích theo lịch sử. Và còn những phương pháp kho dữ liệu khác cho những nhu cầu khác (ví dụ các tầng lưu toàn bộ lịch sử thô, giữ mọi thay đổi từ nguồn); star schema thường là tầng mà người phân tích và công cụ BI đọc, không nhất thiết là tầng duy nhất.</p>
+<h2>Checklist</h2>
+<ol>
+<li>Viết grain của mỗi bảng fact thành một câu.</li>
+<li>Liệt kê các measure và đánh dấu cộng được, cộng được một phần hay không cộng được.</li>
+<li>Cho dimension dùng surrogate key và giữ natural key thành một cột.</li>
+<li>Với mỗi thuộc tính của dimension, quyết định type 1 hay type 2, và ghi lại lý do.</li>
+<li>Sinh dimension ngày phủ toàn bộ khoảng thời gian, mỗi ngày một dòng.</li>
+<li>Khai báo PK, FK, NOT NULL và CHECK ở nơi engine thực thi chúng; viết test ở nơi engine không thực thi.</li>
+<li>Kiểm tra số dòng từ staging đến fact sau mỗi lần nạp.</li>
+<li>Dùng chung dimension giữa các bảng fact thay vì sao chép chúng.</li>
+</ol>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="k-data-quality.html?lang=vi"><span>Bài tiếp theo</span><b>Kiểm tra chất lượng dữ liệu: kiểm tra gì, cái gì phải dừng pipeline, và nạp dữ liệu sao cho an toàn</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Data modelling for analytics: grain, facts, dimensions and the star schema", "summary": "Why analytical tables are shaped differently from application tables, how to design a star schema starting from the grain, how surrogate keys and type 2 dimensions keep history correct, and how constraints act as data tests, with a small star schema built and queried in DuckDB."}, "vi": {"title": "Mô hình hóa dữ liệu cho phân tích: grain, fact, dimension và lược đồ hình sao", "summary": "Vì sao bảng cho phân tích có hình dạng khác bảng của ứng dụng, cách thiết kế star schema bắt đầu từ grain, cách surrogate key và dimension type 2 giữ lịch sử cho đúng, và cách ràng buộc đóng vai trò kiểm thử dữ liệu, kèm một star schema nhỏ dựng và truy vấn trong DuckDB."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

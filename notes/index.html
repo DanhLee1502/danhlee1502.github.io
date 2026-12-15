@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All articles – Lê Thành Danh</title>
+<meta name="description" content="Notes on decisions behind my projects, and short explainers on data science methods I use.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Writing</p>
+      <h1>All articles</h1>
+      <p class="lede">Notes on decisions behind my projects, and short explainers on data science methods I use.</p>
+      <p class="meta"><span>Dec 2026</span><span></span></p>
+    </header>
+    <div class="prose">
+<div class="hub"><div class="topic-filter" role="group" aria-label="Filter articles by topic"><button class="tchip" type="button" data-topic="all" aria-pressed="true">All <span class="n">36</span></button><button class="tchip" type="button" data-topic="notes" aria-pressed="false">Project notes <span class="n">6</span></button><button class="tchip" type="button" data-topic="statistics" aria-pressed="false">Statistics <span class="n">4</span></button><button class="tchip" type="button" data-topic="machine-learning" aria-pressed="false">Machine learning <span class="n">7</span></button><button class="tchip" type="button" data-topic="forecasting" aria-pressed="false">Forecasting <span class="n">2</span></button><button class="tchip" type="button" data-topic="llm-rag" aria-pressed="false">LLM &amp; RAG <span class="n">3</span></button><button class="tchip" type="button" data-topic="ai-engineering" aria-pressed="false">AI engineering <span class="n">2</span></button><button class="tchip" type="button" data-topic="computer-vision" aria-pressed="false">Computer vision <span class="n">1</span></button><button class="tchip" type="button" data-topic="data-engineering" aria-pressed="false">Data engineering <span class="n">3</span></button><button class="tchip" type="button" data-topic="business-analytics" aria-pressed="false">Business analytics <span class="n">2</span></button><button class="tchip" type="button" data-topic="cases" aria-pressed="false">Project case studies <span class="n">6</span></button></div><section class="hub-group" data-topic="notes"><h2>Project notes</h2>
+<ul class="hub-list"><li><a href="covid-story.html"><b>Two and a half years of COVID-19 in the US, told by the data</b><span>A two-person course project on daily data for 50 US states and DC. What the descriptive analysis showed, how I checked the data first, and where the conclusions stop.</span></a></li><li><a href="baseline.html"><b>Why I test forecasts against a no-change baseline</b><span>In a rolling backtest over 51 US states, LightGBM cut hospital-occupancy forecast error by 42% against a forecast that assumes nothing changes, but the simpler ETS model was better at 7 days.</span></a></li><li><a href="coverage.html"><b>Making a 95% interval actually cover 95%</b><span>LightGBM&#x27;s 95% intervals contained the outcome only 81.8% of the time; conformal calibration raised that to 90.1%, at the cost of wider intervals and a slightly worse median.</span></a></li><li><a href="llm-confirm.html"><b>Letting an LLM enter data without trusting it blindly</b><span>In Dinexo and CVMatch the model only proposes structured JSON; code checks it, the user confirms each transaction, and prompt injection is blocked in code and covered by tests.</span></a></li><li><a href="drowning-split.html"><b>Why I split folds by video</b><span>In a pool-image dataset cut from 90 videos, I validated SSD300 with folds split by video, so no video has frames in both training and validation. Tuned on fold 1 only and confirmed on three folds, it reached a mean mAP@0.5 of 0.589 and a mean mAP@0.5:0.95 of 0.299.</span></a></li><li><a href="vsl-data.html"><b>Fix the data before the model: what a sign-language project taught me</b><span>In a two-person project recognising 100 Vietnamese sign-language words, 530 groups of byte-identical duplicate videos would have leaked into the test set, and a plain Logistic Regression ended up level with a bidirectional GRU.</span></a></li></ul></section>
+<section class="hub-group" data-topic="statistics"><h2>Statistics</h2>
+<ul class="hub-list"><li><a href="k-hypothesis-testing.html"><b>Hypothesis testing from first principles: p-values, errors, power and many tests</b><span>What a test actually checks, what a p-value is and is not, how a Welch t-test works by hand, and why running many tests or a very large sample can mislead you.</span></a></li><li><a href="k-regression.html"><b>Linear and logistic regression, from least squares to odds ratios and confounding</b><span>How least squares finds the line, how to read coefficients and R², what each assumption protects, and why leaving out a confounder can more than double an estimated effect. Worked on simulated data with statsmodels.</span></a></li><li><a href="k-bootstrap.html"><b>The bootstrap: confidence intervals without a formula</b><span>How resampling your own data estimates the uncertainty of almost any statistic, the difference between percentile, basic and BCa intervals, how many resamples you need, why the resampled unit matters more than anything else, and when the method fails.</span></a></li><li><a href="k-correlation.html"><b>Correlation: how to measure it, and why it is not causation</b><span>Pearson, Spearman and Kendall coefficients, what r² means, a confidence interval with the Fisher z transform, and the ways a correlation misleads (outliers, curves, confounding, Simpson&#x27;s paradox, the ecological fallacy, reverse causation), plus the study designs that can support a causal claim.</span></a></li></ul></section>
+<section class="hub-group" data-topic="machine-learning"><h2>Machine learning</h2>
+<ul class="hub-list"><li><a href="k-bias-variance.html"><b>Bias, variance and regularisation: why a model that fits better can predict worse</b><span>The decomposition of expected prediction error into bias², variance and noise, how underfitting and overfitting show up in validation and learning curves, how ridge and lasso penalties trade a little bias for less variance, and how to choose complexity with cross-validation.</span></a></li><li><a href="k-leakage.html"><b>Data leakage: five ways a model sees the answer, and how to catch each</b><span>Leakage makes a validation score look good without the model getting any better. Five forms, a small simulation for each that shows how far the score inflates, and the checks I use to catch them.</span></a></li><li><a href="k-imbalanced.html"><b>Imbalanced classes: metrics, thresholds and class weights when positives are 1%</b><span>At 1% prevalence a model can be 99% accurate and useless. How to read the confusion matrix, why PR-AUC has a baseline equal to the prevalence, how to pick a threshold from costs, and what class weights and resampling do to your probabilities.</span></a></li><li><a href="k-gradient-boosting.html"><b>Gradient boosting from first principles, and what LightGBM changes</b><span>Gradient boosting adds small trees one at a time, each fitted to the gradient of the loss. Three rounds by hand that match scikit-learn and LightGBM, the parameters that control overfitting, how LightGBM grows trees differently, and the quantile loss behind prediction intervals.</span></a></li><li><a href="k-tuning.html"><b>Hyperparameter tuning without fooling yourself</b><span>How to search hyperparameters efficiently (log scales, random search, Bayesian optimisation, successive halving) and how to report the result honestly, since the best validation score is an optimistic estimate by construction.</span></a></li><li><a href="k-calibration.html"><b>Calibration: why a good AUROC is not enough</b><span>AUROC says whether a model ranks cases well; calibration says whether its probabilities can be believed. How to measure calibration (reliability diagram, O:E, intercept and slope, Brier decomposition, ICI, ECE) and how to repair it with Platt scaling or isotonic regression.</span></a></li><li><a href="k-clustering.html"><b>Clustering without an answer key</b><span>How K-Means, hierarchical clustering, DBSCAN and Gaussian mixtures work, how to choose k with the elbow, silhouette and Davies–Bouldin index, and why scaling, stability checks and profiling matter more than any single score.</span></a></li></ul></section>
+<section class="hub-group" data-topic="forecasting"><h2>Forecasting</h2>
+<ul class="hub-list"><li><a href="k-backtest.html"><b>How to evaluate a forecast: rolling-origin backtests, baselines and error metrics</b><span>Random cross-validation is the wrong test for time series. A rolling-origin backtest, scored by horizon with the right metric and next to a naive forecast, shows whether a model earns its complexity.</span></a></li><li><a href="k-conformal.html"><b>Conformal prediction: intervals that cover what they promise</b><span>A &quot;90% interval&quot; should contain the outcome about 90% of the time. Split conformal prediction turns any model&#x27;s held-out errors into intervals with that guarantee, as long as the future is exchangeable with the past, and adaptive versions help when it is not.</span></a></li></ul></section>
+<section class="hub-group" data-topic="llm-rag"><h2>LLM &amp; RAG</h2>
+<ul class="hub-list"><li><a href="k-llm-basics.html"><b>How a large language model works, for a data person</b><span>Tokens, next-token probabilities, temperature and top-p, the context window, embeddings and self-attention, worked through with small numpy examples, plus how pretraining, instruction tuning and RLHF differ and why models hallucinate.</span></a></li><li><a href="k-rag.html"><b>Retrieval-augmented generation: answering from your own documents</b><span>How RAG works step by step, when to choose it over fine-tuning, how to chunk, how BM25, TF-IDF, dense embeddings and reciprocal rank fusion retrieve, and how to measure retrieval with recall@k and MRR, with a runnable toy example.</span></a></li><li><a href="k-llm-structured-output.html"><b>Getting reliable JSON out of an LLM</b><span>Schemas, JSON mode and constrained decoding, validation in plain Python, repair-and-retry loops, letting code do the arithmetic, checking quoted evidence against the source, human confirmation and prompt injection, with runnable examples.</span></a></li></ul></section>
+<section class="hub-group" data-topic="ai-engineering"><h2>AI engineering</h2>
+<ul class="hub-list"><li><a href="k-llm-eval.html"><b>Evaluating an LLM application: labelled sets, field-level scores, judges and error bars</b><span>An LLM feature has no single accuracy. This explainer builds the parts of a real evaluation: a labelled set kept out of the prompts, metrics that fit the task, an LLM judge checked against humans with Cohen&#x27;s kappa, Wilson intervals for small sets, and tests that run in CI.</span></a></li><li><a href="k-model-monitoring.html"><b>Model monitoring: noticing when a deployed model stops matching the world</b><span>A model&#x27;s test score describes the data it was tested on, not next year&#x27;s. This article defines covariate shift, label shift and concept drift, shows how to watch inputs (PSI, KS), outputs and calibration (O:E) when labels arrive late, and when to recalibrate rather than retrain.</span></a></li></ul></section>
+<section class="hub-group" data-topic="computer-vision"><h2>Computer vision</h2>
+<ul class="hub-list"><li><a href="k-detection-metrics.html"><b>IoU, precision-recall and mAP: how an object detector is scored</b><span>A detection score bundles three choices: how much overlap counts as a hit, which confidence cut-off is used, and how results are averaged. This explainer computes IoU, matching, AP and mAP@0.5:0.95 by hand and in numpy, and covers NMS and choosing a threshold.</span></a></li></ul></section>
+<section class="hub-group" data-topic="data-engineering"><h2>Data engineering</h2>
+<ul class="hub-list"><li><a href="k-sql-window.html"><b>Window functions for analysts: moving averages, rankings and streaks in SQL</b><span>How PARTITION BY, ORDER BY and the frame clause decide which rows a window function sees, with runnable DuckDB examples for day-over-day change, 7-day means, top-N per group, gaps and islands and deduplication, and the mistakes that give quietly wrong numbers.</span></a></li><li><a href="k-data-modeling.html"><b>Data modelling for analytics: grain, facts, dimensions and the star schema</b><span>Why analytical tables are shaped differently from application tables, how to design a star schema starting from the grain, how surrogate keys and type 2 dimensions keep history correct, and how constraints act as data tests, with a small star schema built and queried in DuckDB.</span></a></li><li><a href="k-data-quality.html"><b>Data-quality checks: what to test, what should stop the pipeline, and how to load safely</b><span>Bad data rarely crashes a pipeline; it quietly produces wrong numbers. The six dimensions of data quality, checks written as SQL and as Python tests on a table with planted problems, blocking versus warning, reconciliation, idempotent loads with an atomic swap, and freshness monitoring.</span></a></li></ul></section>
+<section class="hub-group" data-topic="business-analytics"><h2>Business analytics</h2>
+<ul class="hub-list"><li><a href="k-ab-testing.html"><b>A/B testing an online change: design, sample size, peeking and the decision</b><span>How to plan an online experiment before it starts (unit, metrics, minimum detectable effect, sample size, length), why checking results every day inflates false positives, and how to analyse and report a conversion test.</span></a></li><li><a href="k-metrics-cohorts.html"><b>Product metrics that hold up: definitions, funnels, cohort retention, churn and LTV</b><span>How to define a metric so two people compute the same number, how funnels and cohort tables work, what DAU/MAU, churn and a simple LTV really assume, and where segment mixes and seasons mislead. With a pandas and a duckdb cohort table on simulated app data.</span></a></li></ul></section>
+<section class="hub-group" data-topic="cases"><h2>Project case studies</h2>
+<ul class="hub-list"><li><a href="../projects/covid.html"><b>COVID-19 hospital forecasting: from course notebooks to a tested pipeline</b><span>A two-person data visualization course project that I rebuilt on my own into a data pipeline with a quality gate, a DuckDB warehouse, a Power BI report and a leak-tested forecast backtest over 51 US states.</span></a></li><li><a href="../projects/dinexo.html"><b>Dinexo: a personal finance app where an LLM proposes and you confirm</b><span>A solo React Native/Expo app for Android, iOS and the web that turns chat, voice or a receipt photo into a transaction you confirm before it is saved, backed by Supabase PostgreSQL and checked by end-to-end and load tests.</span></a></li><li><a href="../projects/cvmatch.html"><b>CVMatch: scoring a CV against a job description without letting the model make things up</b><span>A Vietnamese-language web app and FastAPI backend that scores CV-to-JD fit, suggests honest edits and answers career questions. The design question was how much to trust the LLM, and the answer is: less than the prompts alone would suggest.</span></a></li><li><a href="../projects/drowning.html"><b>Drowning detection with deep learning: the SSD300 part</b><span>A four-person course project compared four object detectors on pool images. I owned SSD300: a baseline, an Optuna search and a three-fold confirmation split by video, which gave a mean mAP@0.5 of 0.589 and mAP@0.5:0.95 of 0.299, plus an error analysis and a Gradio demo.</span></a></li><li><a href="../projects/cvrp.html"><b>Vehicle routing with a genetic algorithm (CVRP)</b><span>For a Mathematical Modelling course I wrote a basic genetic algorithm for the capacitated vehicle routing problem and tested it on the A-n32-k5 benchmark. The best of 14 runs reached a total distance of 798.94 on 5 routes, 1.9% above the best known 784; the median run was about 11% above.</span></a></li><li><a href="../projects/research.html"><b>Do ICU mortality models stay reliable as care changes? Sepsis prediction under temporal drift</b><span>A study of 12,528 adult sepsis ICU stays in MIMIC-IV (2008–2019) asking whether models frozen on early data keep their calibration on later years; manuscript in preparation, not yet submitted.</span></a></li></ul></section>
+</div>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="covid-story.html"><span>Next note</span><b>Two and a half years of COVID-19 in the US, told by the data</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Bài viết</p>
+      <h1>Tất cả bài viết</h1>
+      <p class="lede">Ghi chép về các quyết định sau những dự án của mình, và các bài giải thích ngắn về phương pháp khoa học dữ liệu mình dùng.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span></span></p>
+    </header>
+    <div class="prose">
+<div class="hub"><div class="topic-filter" role="group" aria-label="Lọc bài viết theo chủ đề"><button class="tchip" type="button" data-topic="all" aria-pressed="true">Tất cả <span class="n">36</span></button><button class="tchip" type="button" data-topic="notes" aria-pressed="false">Ghi chép dự án <span class="n">6</span></button><button class="tchip" type="button" data-topic="statistics" aria-pressed="false">Thống kê <span class="n">4</span></button><button class="tchip" type="button" data-topic="machine-learning" aria-pressed="false">Học máy <span class="n">7</span></button><button class="tchip" type="button" data-topic="forecasting" aria-pressed="false">Dự báo <span class="n">2</span></button><button class="tchip" type="button" data-topic="llm-rag" aria-pressed="false">LLM &amp; RAG <span class="n">3</span></button><button class="tchip" type="button" data-topic="ai-engineering" aria-pressed="false">Kỹ thuật AI <span class="n">2</span></button><button class="tchip" type="button" data-topic="computer-vision" aria-pressed="false">Thị giác máy tính <span class="n">1</span></button><button class="tchip" type="button" data-topic="data-engineering" aria-pressed="false">Kỹ thuật dữ liệu <span class="n">3</span></button><button class="tchip" type="button" data-topic="business-analytics" aria-pressed="false">Phân tích kinh doanh <span class="n">2</span></button><button class="tchip" type="button" data-topic="cases" aria-pressed="false">Bài chi tiết dự án <span class="n">6</span></button></div><section class="hub-group" data-topic="notes"><h2>Ghi chép dự án</h2>
+<ul class="hub-list"><li><a href="covid-story.html?lang=vi"><b>Hai năm rưỡi COVID-19 ở Mỹ, kể qua dữ liệu</b><span>Đồ án nhóm hai người trên dữ liệu theo ngày của 50 bang và DC. Phân tích mô tả cho thấy gì, mình kiểm tra dữ liệu ra sao trước khi vẽ, và các kết luận dừng ở đâu.</span></a></li><li><a href="baseline.html?lang=vi"><b>Vì sao mình luôn so dự báo với baseline &quot;không đổi&quot;</b><span>Trong backtest cuốn chiếu trên 51 bang của Mỹ, LightGBM giảm 42% sai số dự báo số bệnh nhân nằm viện so với cách dự báo &quot;mọi thứ giữ nguyên&quot;, nhưng ở tầm 7 ngày thì mô hình ETS đơn giản hơn lại tốt hơn.</span></a></li><li><a href="coverage.html?lang=vi"><b>Làm cho khoảng 95% thật sự bao được 95%</b><span>Khoảng dự báo 95% của LightGBM chỉ chứa kết quả thực tế 81,8% số lần; hiệu chỉnh conformal nâng lên 90,1%, đổi lại khoảng rộng hơn và trung vị kém chính xác hơn một chút.</span></a></li><li><a href="llm-confirm.html?lang=vi"><b>Cho LLM nhập dữ liệu mà không tin nó mù quáng</b><span>Ở Dinexo và CVMatch, mô hình chỉ đề xuất JSON có cấu trúc; code kiểm tra lại, người dùng xác nhận từng giao dịch, còn prompt injection bị chặn bằng code và có test đi kèm.</span></a></li><li><a href="drowning-split.html?lang=vi"><b>Vì sao mình chia fold theo video</b><span>Trong bộ ảnh hồ bơi cắt từ 90 video, mình kiểm định SSD300 bằng các fold chia theo video, nên không video nào có frame ở cả tập huấn luyện lẫn tập kiểm định. Tinh chỉnh chỉ trên fold 1 rồi xác nhận trên ba fold, mô hình đạt mAP@0.5 trung bình 0,589 và mAP@0.5:0.95 trung bình 0,299.</span></a></li><li><a href="vsl-data.html?lang=vi"><b>Sửa dữ liệu trước khi sửa mô hình: bài học từ đồ án ngôn ngữ ký hiệu</b><span>Trong đồ án hai người nhận dạng 100 từ ngôn ngữ ký hiệu Việt Nam, 530 nhóm video trùng từng byte sẽ rò rỉ sang tập test, và một mô hình Logistic Regression đơn giản cuối cùng ngang với GRU hai chiều.</span></a></li></ul></section>
+<section class="hub-group" data-topic="statistics"><h2>Thống kê</h2>
+<ul class="hub-list"><li><a href="k-hypothesis-testing.html?lang=vi"><b>Kiểm định giả thuyết từ gốc: p-value, hai loại sai lầm, power và kiểm định nhiều lần</b><span>Một phép kiểm định thật ra kiểm tra điều gì, p-value là gì và không là gì, cách làm Welch t-test bằng tay, và vì sao chạy nhiều kiểm định hay dùng mẫu rất lớn có thể đánh lừa mình.</span></a></li><li><a href="k-regression.html?lang=vi"><b>Hồi quy tuyến tính và logistic, từ bình phương tối thiểu đến odds ratio và biến gây nhiễu</b><span>Bình phương tối thiểu tìm đường thẳng như thế nào, đọc hệ số và R² ra sao, mỗi giả định bảo vệ điều gì, và vì sao bỏ sót một biến gây nhiễu có thể làm tác động ước lượng tăng hơn gấp đôi. Làm trên dữ liệu mô phỏng với statsmodels.</span></a></li><li><a href="k-bootstrap.html?lang=vi"><b>Bootstrap: khoảng tin cậy không cần công thức</b><span>Cách resample chính dữ liệu của bạn để ước lượng độ bất định của gần như mọi thống kê, khác nhau giữa khoảng percentile, basic và BCa, cần bao nhiêu lần resample, vì sao đơn vị được resample quan trọng hơn mọi thứ khác, và khi nào phương pháp thất bại.</span></a></li><li><a href="k-correlation.html?lang=vi"><b>Tương quan: đo thế nào, và vì sao nó không phải nhân quả</b><span>Hệ số Pearson, Spearman và Kendall, r² nghĩa là gì, khoảng tin cậy bằng biến đổi Fisher z, các cách một tương quan đánh lừa (ngoại lai, quan hệ cong, biến gây nhiễu, nghịch lý Simpson, ngụy biến sinh thái, nhân quả đảo ngược), và các thiết kế nghiên cứu có thể đỡ cho một kết luận nhân quả.</span></a></li></ul></section>
+<section class="hub-group" data-topic="machine-learning"><h2>Học máy</h2>
+<ul class="hub-list"><li><a href="k-bias-variance.html?lang=vi"><b>Bias, phương sai và regularisation: vì sao mô hình khớp tốt hơn lại có thể dự đoán kém hơn</b><span>Phân rã sai số dự đoán kỳ vọng thành bias², phương sai và nhiễu, cách underfitting và overfitting hiện ra trên validation curve và learning curve, cách phạt ridge và lasso đổi một chút bias lấy ít phương sai hơn, và cách chọn độ phức tạp bằng cross-validation.</span></a></li><li><a href="k-leakage.html?lang=vi"><b>Rò rỉ dữ liệu: năm cách mô hình nhìn thấy đáp án, và cách bắt từng cách</b><span>Rò rỉ làm điểm validation đẹp lên mà mô hình không hề tốt hơn. Năm dạng rò rỉ, mỗi dạng một mô phỏng nhỏ cho thấy điểm bị thổi phồng đến đâu, và những phép kiểm tra mình dùng để bắt chúng.</span></a></li><li><a href="k-imbalanced.html?lang=vi"><b>Dữ liệu mất cân bằng: metric, ngưỡng và trọng số lớp khi mẫu dương chỉ chiếm 1%</b><span>Ở tỉ lệ dương 1%, một mô hình có thể chính xác 99% mà vô dụng. Cách đọc ma trận nhầm lẫn, vì sao mốc của PR-AUC bằng đúng tỉ lệ dương, cách chọn ngưỡng từ chi phí, và trọng số lớp hay resampling làm gì với xác suất của bạn.</span></a></li><li><a href="k-gradient-boosting.html?lang=vi"><b>Gradient boosting từ nguyên lý gốc, và LightGBM thay đổi những gì</b><span>Gradient boosting cộng dần từng cây nhỏ, mỗi cây khớp với gradient của hàm mất mát. Ba vòng tính tay khớp với scikit-learn và LightGBM, các tham số kiểm soát overfitting, cách LightGBM mọc cây khác đi, và hàm mất mát phân vị đứng sau các khoảng dự báo.</span></a></li><li><a href="k-tuning.html?lang=vi"><b>Tinh chỉnh siêu tham số mà không tự lừa mình</b><span>Cách tìm siêu tham số cho hiệu quả (thang log, random search, Bayesian optimisation, successive halving) và cách báo cáo kết quả trung thực, vì điểm kiểm định tốt nhất vốn dĩ là một ước lượng lạc quan.</span></a></li><li><a href="k-calibration.html?lang=vi"><b>Hiệu chuẩn xác suất: vì sao AUROC cao vẫn chưa đủ</b><span>AUROC cho biết mô hình xếp hạng các trường hợp tốt đến đâu; hiệu chuẩn cho biết xác suất của nó có đáng tin không. Cách đo hiệu chuẩn (reliability diagram, O:E, hệ số chặn và độ dốc, phân rã điểm Brier, ICI, ECE) và cách sửa bằng Platt scaling hoặc hồi quy isotonic.</span></a></li><li><a href="k-clustering.html?lang=vi"><b>Phân cụm khi không có đáp án</b><span>K-Means, phân cụm phân cấp, DBSCAN và Gaussian mixture hoạt động thế nào, cách chọn k bằng elbow, silhouette và chỉ số Davies–Bouldin, và vì sao chuẩn hoá, kiểm tra độ ổn định và mô tả từng cụm quan trọng hơn bất kỳ con số nào.</span></a></li></ul></section>
+<section class="hub-group" data-topic="forecasting"><h2>Dự báo</h2>
+<ul class="hub-list"><li><a href="k-backtest.html?lang=vi"><b>Đánh giá một mô hình dự báo: backtest theo mốc trượt, baseline và các chỉ số sai số</b><span>Cross-validation ngẫu nhiên là phép thử sai cho chuỗi thời gian. Backtest theo mốc trượt, chấm theo từng tầm dự báo bằng đúng chỉ số và đặt cạnh dự báo naive, mới cho biết mô hình có xứng với độ phức tạp của nó không.</span></a></li><li><a href="k-conformal.html?lang=vi"><b>Conformal prediction: khoảng dự báo phủ đúng như đã hứa</b><span>Một &quot;khoảng 90%&quot; nên chứa kết quả thực khoảng 90% số lần. Split conformal prediction biến sai số trên dữ liệu giữ riêng của bất kỳ mô hình nào thành khoảng có đảm bảo đó, miễn là tương lai hoán đổi được với quá khứ; các phiên bản thích ứng giúp khi điều đó không còn đúng.</span></a></li></ul></section>
+<section class="hub-group" data-topic="llm-rag"><h2>LLM &amp; RAG</h2>
+<ul class="hub-list"><li><a href="k-llm-basics.html?lang=vi"><b>Mô hình ngôn ngữ lớn hoạt động thế nào, nhìn từ góc người làm dữ liệu</b><span>Token, xác suất của token tiếp theo, temperature và top-p, context window, embedding và self-attention, minh hoạ bằng các ví dụ numpy nhỏ; cùng với khác biệt giữa pretraining, instruction tuning, RLHF và lý do mô hình bịa.</span></a></li><li><a href="k-rag.html?lang=vi"><b>Retrieval-augmented generation: trả lời từ chính tài liệu của bạn</b><span>RAG hoạt động thế nào qua từng bước, khi nào chọn nó thay vì fine-tuning, cách chia đoạn, cách BM25, TF-IDF, embedding và reciprocal rank fusion truy xuất, và cách đo truy xuất bằng recall@k và MRR, kèm một ví dụ nhỏ chạy được.</span></a></li><li><a href="k-llm-structured-output.html?lang=vi"><b>Lấy JSON đáng tin cậy từ LLM</b><span>Schema, JSON mode và constrained decoding, kiểm tra bằng Python thuần, vòng lặp sửa và thử lại, để code làm phần tính toán, đối chiếu trích dẫn với nguồn, người dùng xác nhận và prompt injection, kèm ví dụ chạy được.</span></a></li></ul></section>
+<section class="hub-group" data-topic="ai-engineering"><h2>Kỹ thuật AI</h2>
+<ul class="hub-list"><li><a href="k-llm-eval.html?lang=vi"><b>Đánh giá ứng dụng LLM: tập có nhãn, điểm theo từng trường, giám khảo và khoảng tin cậy</b><span>Một tính năng LLM không có một con số &quot;độ chính xác&quot; duy nhất. Bài này dựng từng phần của một lần đánh giá thật: tập có nhãn giữ ngoài prompt, chỉ số hợp với bài toán, giám khảo LLM được đối chiếu với người bằng Cohen&#x27;s kappa, khoảng Wilson cho tập nhỏ và kiểm thử chạy trong CI.</span></a></li><li><a href="k-model-monitoring.html?lang=vi"><b>Giám sát mô hình: nhận ra khi một mô hình đã triển khai không còn khớp với thực tế</b><span>Điểm kiểm tra của một mô hình mô tả dữ liệu nó được kiểm tra, không phải dữ liệu năm sau. Bài này định nghĩa covariate shift, label shift và concept drift, cách theo dõi đầu vào (PSI, KS), đầu ra và độ hiệu chuẩn (O:E) khi nhãn về trễ, và khi nào nên hiệu chuẩn lại thay vì huấn luyện lại.</span></a></li></ul></section>
+<section class="hub-group" data-topic="computer-vision"><h2>Thị giác máy tính</h2>
+<ul class="hub-list"><li><a href="k-detection-metrics.html?lang=vi"><b>IoU, precision-recall và mAP: mô hình phát hiện đối tượng được chấm điểm thế nào</b><span>Một điểm số phát hiện gói ba lựa chọn: chồng khít đến đâu thì tính là trúng, dùng ngưỡng tin cậy nào, và lấy trung bình ra sao. Bài này tính IoU, phép ghép, AP và mAP@0.5:0.95 bằng tay và bằng numpy, rồi nói về NMS và cách chọn ngưỡng.</span></a></li></ul></section>
+<section class="hub-group" data-topic="data-engineering"><h2>Kỹ thuật dữ liệu</h2>
+<ul class="hub-list"><li><a href="k-sql-window.html?lang=vi"><b>Window function cho người làm phân tích: trung bình trượt, xếp hạng và chuỗi liên tiếp trong SQL</b><span>PARTITION BY, ORDER BY và mệnh đề frame quyết định một window function nhìn thấy những dòng nào; bài có ví dụ DuckDB chạy được cho thay đổi so với hôm qua, trung bình 7 ngày, top-N mỗi nhóm, gaps and islands, khử trùng lặp, và những lỗi cho ra con số sai mà không báo gì.</span></a></li><li><a href="k-data-modeling.html?lang=vi"><b>Mô hình hóa dữ liệu cho phân tích: grain, fact, dimension và lược đồ hình sao</b><span>Vì sao bảng cho phân tích có hình dạng khác bảng của ứng dụng, cách thiết kế star schema bắt đầu từ grain, cách surrogate key và dimension type 2 giữ lịch sử cho đúng, và cách ràng buộc đóng vai trò kiểm thử dữ liệu, kèm một star schema nhỏ dựng và truy vấn trong DuckDB.</span></a></li><li><a href="k-data-quality.html?lang=vi"><b>Kiểm tra chất lượng dữ liệu: kiểm tra gì, cái gì phải dừng pipeline, và nạp dữ liệu sao cho an toàn</b><span>Dữ liệu xấu hiếm khi làm pipeline sập; nó lặng lẽ tạo ra con số sai. Sáu chiều của chất lượng dữ liệu, kiểm tra viết bằng SQL và bằng test Python trên một bảng có cài sẵn lỗi, chặn hay cảnh báo, đối chiếu với nguồn, nạp idempotent với thay thế nguyên tử, và theo dõi độ mới.</span></a></li></ul></section>
+<section class="hub-group" data-topic="business-analytics"><h2>Phân tích kinh doanh</h2>
+<ul class="hub-list"><li><a href="k-ab-testing.html?lang=vi"><b>A/B test một thay đổi trên web: thiết kế, cỡ mẫu, xem trộm kết quả và ra quyết định</b><span>Cách lên kế hoạch cho một thí nghiệm online trước khi chạy (đơn vị, chỉ số, hiệu ứng nhỏ nhất cần phát hiện, cỡ mẫu, thời gian), vì sao xem kết quả mỗi ngày làm tăng báo động giả, và cách phân tích, báo cáo một test tỉ lệ chuyển đổi.</span></a></li><li><a href="k-metrics-cohorts.html?lang=vi"><b>Chỉ số sản phẩm đứng vững: định nghĩa, phễu, retention theo cohort, churn và LTV</b><span>Cách định nghĩa một chỉ số để hai người tính ra cùng một con số, phễu và bảng cohort hoạt động thế nào, DAU/MAU, churn và một công thức LTV đơn giản thật ra giả định gì, và cơ cấu phân khúc hay mùa vụ đánh lừa ở đâu. Kèm bảng cohort bằng pandas và duckdb trên dữ liệu app giả lập.</span></a></li></ul></section>
+<section class="hub-group" data-topic="cases"><h2>Bài chi tiết dự án</h2>
+<ul class="hub-list"><li><a href="../projects/covid.html?lang=vi"><b>Dự báo số bệnh nhân COVID-19 nằm viện: từ notebook môn học thành pipeline có kiểm thử</b><span>Một đồ án môn Trực quan hóa dữ liệu của hai người, mình tự dựng lại thành pipeline dữ liệu có cổng kiểm tra chất lượng, kho DuckDB, báo cáo Power BI và backtest dự báo đã kiểm tra rò rỉ trên 51 bang của Mỹ.</span></a></li><li><a href="../projects/dinexo.html?lang=vi"><b>Dinexo: app tài chính cá nhân, LLM đề xuất và bạn xác nhận</b><span>Ứng dụng React Native/Expo do mình làm một mình, chạy trên Android, iOS và web, biến tin nhắn, giọng nói hoặc ảnh hoá đơn thành giao dịch để người dùng xác nhận trước khi lưu; backend Supabase PostgreSQL, được kiểm tra bằng kiểm thử end-to-end và kiểm thử tải.</span></a></li><li><a href="../projects/cvmatch.html?lang=vi"><b>CVMatch: chấm độ phù hợp CV với JD mà không để mô hình bịa thông tin</b><span>Một web app tiếng Việt kèm backend FastAPI, chấm độ phù hợp giữa CV và JD, gợi ý sửa CV trung thực và trả lời câu hỏi nghề nghiệp. Câu hỏi thiết kế chính là nên tin LLM đến đâu, và câu trả lời là: ít hơn những gì prompt đơn thuần cho phép.</span></a></li><li><a href="../projects/drowning.html?lang=vi"><b>Phát hiện đuối nước bằng học sâu: phần SSD300 của mình</b><span>Đồ án môn học nhóm bốn người so sánh bốn mô hình phát hiện đối tượng trên ảnh hồ bơi. Mình phụ trách SSD300: baseline, tìm siêu tham số bằng Optuna và xác nhận 3 fold chia theo video, đạt mAP@0.5 trung bình 0,589 và mAP@0.5:0.95 trung bình 0,299, kèm phân tích lỗi và demo Gradio.</span></a></li><li><a href="../projects/cvrp.html?lang=vi"><b>Định tuyến xe bằng thuật toán di truyền (CVRP)</b><span>Trong môn Mô hình hóa toán học, mình viết một thuật toán di truyền cơ bản cho bài toán định tuyến xe có ràng buộc tải trọng và thử trên benchmark A-n32-k5. Lần chạy tốt nhất trong 14 lần đạt tổng quãng đường 798,94 với 5 tuyến, cao hơn nghiệm tốt nhất đã biết (784) 1,9%; lần chạy trung vị cao hơn khoảng 11%.</span></a></li><li><a href="../projects/research.html?lang=vi"><b>Mô hình dự đoán tử vong ở ICU có còn đáng tin khi cách điều trị thay đổi? Dự đoán tử vong do nhiễm khuẩn huyết khi dữ liệu trôi theo thời gian</b><span>Nghiên cứu trên 12.528 lượt nằm ICU của bệnh nhân người lớn bị nhiễm khuẩn huyết trong MIMIC-IV (2008–2019), hỏi xem các mô hình huấn luyện trên dữ liệu đầu giai đoạn có giữ được độ hiệu chuẩn ở những năm sau; bản thảo đang chuẩn bị, chưa nộp.</span></a></li></ul></section>
+</div>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="covid-story.html?lang=vi"><span>Bài tiếp theo</span><b>Hai năm rưỡi COVID-19 ở Mỹ, kể qua dữ liệu</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "All articles", "summary": "Notes on decisions behind my projects, and short explainers on data science methods I use."}, "vi": {"title": "Tất cả bài viết", "summary": "Ghi chép về các quyết định sau những dự án của mình, và các bài giải thích ngắn về phương pháp khoa học dữ liệu mình dùng."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

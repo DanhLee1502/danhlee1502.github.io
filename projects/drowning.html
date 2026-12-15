@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drowning detection with deep learning: the SSD300 part – Lê Thành Danh</title>
+<meta name="description" content="A four-person course project compared four object detectors on pool images. I owned SSD300: a baseline, an Optuna search and a three-fold confirmation split by video, which gave a mean mAP@0.5 of 0.589 and mAP@0.5:0.95 of 0.299, plus an error analysis and a Gradio demo.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Drowning detection</p>
+      <h1>Drowning detection with deep learning: the SSD300 part</h1>
+      <p class="lede">A four-person course project compared four object detectors on pool images. I owned SSD300: a baseline, an Optuna search and a three-fold confirmation split by video, which gave a mean mAP@0.5 of 0.589 and mAP@0.5:0.95 of 0.299, plus an error analysis and a Gradio demo.</p>
+      <p class="meta"><span>Dec 2026</span><span>7 min read</span></p>
+    </header>
+    <div class="prose">
+<p>This was a Deep Learning course project done by a team of four. The task: find people in pool images and label each one Drowning or Swimming. The team compared four detectors, SSD300, Faster R-CNN, YOLOv3 and DETR, on the same data and the same splits. I owned SSD300 only: the baseline, the hyperparameter search, the three-fold confirmation, the error analysis and the demo. I also worked on the LaTeX report. This page covers my part and does not report the other models' results.</p>
+<h2>Problem</h2>
+<p>Given a 640x640 pool image, the detector must return a box and a class for every person. mAP@0.5 counts a box as correct at an overlap (IoU) of 0.5; mAP@0.5:0.95 averages thresholds from 0.5 to 0.95 and is much stricter about box position.</p>
+<h2>Data</h2>
+<p>The dataset has 1,355 images and 1,461 boxes, all cut from 90 source videos. The classes are close to even: 715 Drowning boxes and 746 Swimming boxes (a max-to-min ratio of 1.04). Most images are simple: 1,279 have one box, 61 have two and only 15 have three or more. 29 images contain both classes. The median box covers about 7% of the image.</p>
+<p>The audit found no invalid boxes and every image traced to a source video. It also found 4 pairs of exact-duplicate images that come from different videos. Videos are very uneven in size: the median video gives 5 images and the largest gives 142.</p>
+<h2>Split design</h2>
+<p>Frames from one video look alike, so a random split of images would leak. The team split by video: every frame of a video stays in one partition, 24 videos (203 images, about 15%) are held out as a test set, and the other 66 videos form three validation folds of 19, 25 and 22 videos (385, 381 and 382 images). A teammate built the split. A separate note covers why this matters and what I did and did not measure about it.</p>
+<p>The test set is never used for tuning, choosing a checkpoint or choosing a threshold; all my tuning used the development folds.</p>
+<h2>Approach</h2>
+<p><strong>Model.</strong> SSD300 with a VGG16 backbone from torchvision, starting from COCO-pretrained weights with the head replaced for two classes. Images go from 640x640 down to 300x300. Score threshold 0.001 (low on purpose, for mAP), NMS threshold 0.45, up to 100 detections per image.</p>
+<p><strong>Baseline as a smoke test.</strong> My first run was only meant to check that the pipeline worked end to end (data, training, evaluation, logging): AdamW, learning rate 1e-4, batch size 16, 3 epochs of at most 30 batches, on fold 1. It scored 0.410 mAP@0.5 and 0.199 mAP@0.5:0.95. The config calls it a smoke test and says not to use it for ranking, and I do not treat it as a baseline to beat. The config also notes that a learning rate of 0.01 with AdamW made the loss explode (around 1e17).</p>
+<p><strong>Optuna search.</strong> Twenty trials on fold 1, maximizing validation mAP@0.5:0.95, with a TPE sampler and a median pruner (5 startup trials, 3 warmup steps, reporting every epoch). Each trial ran at most 15 epochs with early stopping at patience 4. The search space:</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Optimizer</td>
+<td>SGD or AdamW</td>
+</tr>
+<tr>
+<td>Learning rate</td>
+<td>1e-5 to 1e-2, log scale</td>
+</tr>
+<tr>
+<td>Weight decay</td>
+<td>0, 1e-5, 1e-4 or 1e-3</td>
+</tr>
+<tr>
+<td>Batch size</td>
+<td>8, 16 or 32</td>
+</tr>
+</tbody>
+</table></div>
+<p>Five trials ran to completion and 15 were pruned. Trial 2 won: SGD, learning rate 6.85e-4, weight decay 1e-3, batch size 8, with mAP@0.5:0.95 of 0.302 on fold 1. Trial 3 had nearly the same setting (SGD, 6.65e-4, batch 8) and scored 0.294. The best AdamW trial reached 0.282. With only 20 trials and 5 completed, I read this as "SGD with a mid-range learning rate and a small batch worked here" and nothing finer.</p>
+<p><strong>Confirmation on three folds.</strong> Trial 2 was chosen on fold 1, so fold 1 can only flatter it. I locked the config and trained it on all three folds. The selection rule written in the search config: pick by validation mAP@0.5:0.95, stability across the three folds, compute cost and reproducibility, never by test.</p>
+<h2>Results</h2>
+<p>Final three-fold run (validation folds, test untouched):</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Fold</th>
+<th>mAP@0.5</th>
+<th>mAP@0.5:0.95</th>
+<th>Precision</th>
+<th>Recall</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>0.588</td>
+<td>0.299</td>
+<td>0.549</td>
+<td>0.601</td>
+</tr>
+<tr>
+<td>2</td>
+<td>0.647</td>
+<td>0.323</td>
+<td>0.536</td>
+<td>0.713</td>
+</tr>
+<tr>
+<td>3</td>
+<td>0.531</td>
+<td>0.277</td>
+<td>0.476</td>
+<td>0.663</td>
+</tr>
+<tr>
+<td>Mean</td>
+<td>0.589 ± 0.058</td>
+<td>0.299 ± 0.023</td>
+<td>0.520</td>
+<td>0.659</td>
+</tr>
+</tbody>
+</table></div>
+<p>Inference takes about 20 ms per image on a Tesla T4. Each fold trained in 11 to 13 minutes, and the best epoch was 12, 9 and 9.</p>
+<p>An earlier three-fold run of the same setting, done while confirming the Optuna choice, gave mAP@0.5:0.95 of 0.296 ± 0.028, so the two runs differ by about 0.003. Note that this is the same seed, so it shows the training is repeatable, not that the result is stable across seeds. I also do not claim the tuning improved things by some amount: the baseline was a 3-epoch smoke run, so comparing it with the tuned model would mix tuning with simply training longer. The jump from 0.41 on that smoke run to about 0.60 on fold 1 after tuning is therefore not a tuning gain, and I do not report it as one. The three-fold numbers above are the fair ones.</p>
+<p>On the held-out test set, the demo page reports a three-fold mean mAP@0.5:0.95 of 0.287 ± 0.028.</p>
+<h2>Error analysis</h2>
+<p>I wrote a script that matches predictions to labels at IoU 0.5 and score at least 0.25, then sorts every miss into a cause. Over the three folds there are 1,213 labelled people: 800 true positives, 745 false positives and 413 false negatives.</p>
+<ul>
+<li><strong>False positives (745).</strong> 488 (65%) are class confusions: a box that sits on a real person but carries the wrong label. 129 are localization-off boxes of the right class (IoU between 0.1 and 0.5), 85 are wrong-class boxes that only partly overlap a person, 38 are pure background and 5 are duplicates. 216 false positives have a score of 0.7 or more, and 146 of those are class confusions, so the confidence score does not flag the most common error.</li>
+<li><strong>False negatives (413).</strong> 147 are covered by a box of the wrong class, 138 have a right-class box but with a score below 0.25, 78 are localized poorly and 50 are fully missed. The miss rate differs by class: 140 of 592 Drowning people (24%) against 273 of 621 Swimming people (44%).</li>
+<li><strong>Size.</strong> Recall on large boxes is 0.68 to 0.77 by fold, and on medium boxes 0.30 to 0.48. Correct detections have a mean IoU of 0.77, and about 61% of them reach IoU 0.75.</li>
+<li><strong>By video.</strong> Errors cluster. One 142-image video in fold 3 produced 116 of that fold's 293 false positives, 71 of them class confusions. Folds are balanced by image count, so single large videos weigh a lot, which is part of why mAP@0.5 ranges from 0.531 to 0.647.</li>
+</ul>
+<p>The main weakness is therefore telling Drowning from Swimming on a person who is already found, more than finding the person.</p>
+<h2>Demo</h2>
+<p>I built a small Gradio app with two tabs. The Image tab draws red Drowning and blue Swimming boxes with scores and has a slider for the score threshold. The Video tab runs the model frame by frame (optionally every Nth frame) and returns the annotated video with the seconds where Drowning appears. Frames are handled independently with no tracking, so the label can flip between Drowning and Swimming from one frame to the next. The demo uses the fold 2 checkpoint, the best validation fold. A copy runs on a CPU Hugging Face Space, where one image takes a few hundred milliseconds.</p>
+<h2>Limits and next steps</h2>
+<ul>
+<li>mAP@0.5:0.95 of about 0.30 is modest. At IoU 0.75 the mean mAP drops to 0.264, and precision of 0.52 means roughly one in two shown boxes is wrong.</li>
+<li>90 videos is small, and folds of 19 to 25 videos mean another draw could move the numbers.</li>
+<li>One seed. I did not repeat runs with other seeds.</li>
+<li>Crowded scenes are barely tested (15 images with three or more boxes).</li>
+<li>This is a course project and not a safety system. It must not replace a lifeguard or real pool monitoring, and the demo page says so.</li>
+</ul>
+<p>Next I would look at the Drowning versus Swimming confusion first: class-balanced sampling, a video-level model that uses several frames, or a second stage that classifies each cropped person.</p>
+<h2>Tools</h2>
+<p>Python, PyTorch and torchvision (SSD300 VGG16), Optuna, pycocotools, Gradio, a Tesla T4 GPU for timing, LaTeX for the report.</p>
+    </div>
+    <nav class="art-foot" aria-label="More projects">
+      <a href="../index.html#p-drown"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="cvrp.html"><span>Next project</span><b>Vehicle routing with a genetic algorithm (CVRP)</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Phát hiện đuối nước</p>
+      <h1>Phát hiện đuối nước bằng học sâu: phần SSD300 của mình</h1>
+      <p class="lede">Đồ án môn học nhóm bốn người so sánh bốn mô hình phát hiện đối tượng trên ảnh hồ bơi. Mình phụ trách SSD300: baseline, tìm siêu tham số bằng Optuna và xác nhận 3 fold chia theo video, đạt mAP@0.5 trung bình 0,589 và mAP@0.5:0.95 trung bình 0,299, kèm phân tích lỗi và demo Gradio.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>7 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Đây là đồ án môn Học sâu (Deep Learning) của nhóm bốn người. Bài toán: tìm người trong ảnh hồ bơi và gán mỗi người nhãn Drowning (đuối nước) hoặc Swimming (đang bơi). Nhóm so sánh bốn mô hình là SSD300, Faster R-CNN, YOLOv3 và DETR trên cùng dữ liệu và cùng cách chia. Mình chỉ phụ trách SSD300: baseline, tìm siêu tham số, xác nhận 3 fold, phân tích lỗi và demo. Mình cũng tham gia viết báo cáo LaTeX. Trang này chỉ nói về phần của mình, không nêu kết quả của các mô hình còn lại.</p>
+<h2>Bài toán</h2>
+<p>Với một ảnh hồ bơi 640x640, mô hình phải trả về một khung (box) và một nhãn cho mỗi người. Thước đo là mAP. mAP@0.5 coi một khung là đúng khi độ chồng lấp (IoU) với khung gán nhãn đạt 0,5; mAP@0.5:0.95 lấy trung bình các ngưỡng từ 0,5 đến 0,95 nên khắt khe hơn nhiều về vị trí khung.</p>
+<h2>Dữ liệu</h2>
+<p>Bộ dữ liệu có 1.355 ảnh và 1.461 box, tất cả cắt từ 90 video gốc. Hai lớp khá cân bằng: 715 box Drowning và 746 box Swimming (tỉ lệ lớn nhất trên nhỏ nhất là 1,04). Phần lớn ảnh đơn giản: 1.279 ảnh có một box, 61 ảnh có hai box và chỉ 15 ảnh có từ ba box trở lên. 29 ảnh chứa cả hai lớp. Box trung vị chiếm khoảng 7% diện tích ảnh.</p>
+<p>Bước audit không thấy box nào không hợp lệ, và mọi ảnh đều truy được về video gốc. Audit cũng phát hiện 4 cặp ảnh trùng hệt nhau nhưng thuộc các video khác nhau. Các video rất lệch nhau về số ảnh: video trung vị có 5 ảnh, video lớn nhất có 142 ảnh.</p>
+<h2>Thiết kế cách chia</h2>
+<p>Các frame của cùng một video trông rất giống nhau, nên chia ngẫu nhiên theo ảnh sẽ bị rò rỉ dữ liệu. Nhóm chia theo video: mọi frame của một video nằm trong cùng một partition, 24 video (203 ảnh, khoảng 15%) được giữ riêng làm tập test, 66 video còn lại tạo thành ba fold validation gồm 19, 25 và 22 video (385, 381 và 382 ảnh). Một bạn trong nhóm xây dựng cách chia này. Có một bài ghi riêng giải thích vì sao điều này quan trọng và mình đã đo, chưa đo những gì.</p>
+<p>Tập test không bao giờ được dùng để tuning, chọn checkpoint hay chọn ngưỡng; toàn bộ phần tuning của mình chỉ dùng các fold development.</p>
+<h2>Cách làm</h2>
+<p><strong>Mô hình.</strong> SSD300 với backbone VGG16 của torchvision, bắt đầu từ trọng số tiền huấn luyện COCO, thay head cho hai lớp. Ảnh được đổi từ 640x640 xuống 300x300. Ngưỡng score 0,001 (cố ý đặt thấp để tính mAP), ngưỡng NMS 0,45, tối đa 100 detection mỗi ảnh.</p>
+<p><strong>Baseline chỉ là smoke test.</strong> Lần chạy đầu tiên của mình chỉ để kiểm tra pipeline chạy thông từ đầu đến cuối (dữ liệu, huấn luyện, đánh giá, ghi log): AdamW, learning rate 1e-4, batch size 16, 3 epoch mỗi epoch tối đa 30 batch, trên fold 1. Kết quả mAP@0.5 là 0,410 và mAP@0.5:0.95 là 0,199. File config gọi đây là smoke test và dặn không dùng để xếp hạng, nên mình không coi nó là một baseline cần vượt. Config cũng ghi lại rằng learning rate 0,01 với AdamW làm loss nổ (khoảng 1e17).</p>
+<p><strong>Tìm siêu tham số bằng Optuna.</strong> 20 trial trên fold 1, tối đa hóa mAP@0.5:0.95 trên validation, dùng TPE sampler và median pruner (5 trial khởi động, 3 bước warmup, báo cáo mỗi epoch). Mỗi trial chạy tối đa 15 epoch với early stopping patience 4. Không gian tìm kiếm:</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Tham số</th>
+<th>Phạm vi</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Optimizer</td>
+<td>SGD hoặc AdamW</td>
+</tr>
+<tr>
+<td>Learning rate</td>
+<td>1e-5 đến 1e-2, thang log</td>
+</tr>
+<tr>
+<td>Weight decay</td>
+<td>0, 1e-5, 1e-4 hoặc 1e-3</td>
+</tr>
+<tr>
+<td>Batch size</td>
+<td>8, 16 hoặc 32</td>
+</tr>
+</tbody>
+</table></div>
+<p>5 trial chạy xong và 15 trial bị pruned. Trial 2 thắng: SGD, learning rate 6,85e-4, weight decay 1e-3, batch size 8, đạt mAP@0.5:0.95 là 0,302 trên fold 1. Trial 3 có cấu hình gần như giống (SGD, 6,65e-4, batch 8) và đạt 0,294. Trial AdamW tốt nhất đạt 0,282. Với chỉ 20 trial và 5 trial hoàn thành, mình chỉ rút ra rằng "SGD với learning rate tầm trung và batch nhỏ chạy tốt ở đây", không chi tiết hơn.</p>
+<p><strong>Xác nhận trên ba fold.</strong> Trial 2 được chọn dựa trên fold 1, nên fold 1 chỉ có thể làm đẹp cho nó. Mình khóa cấu hình rồi huấn luyện trên cả ba fold. Quy tắc chọn ghi trong config tìm kiếm: chọn theo mAP@0.5:0.95 trên validation, độ ổn định qua ba fold, chi phí tính toán và khả năng tái lập, không bao giờ chọn theo test.</p>
+<h2>Kết quả</h2>
+<p>Lần chạy 3 fold cuối cùng (các fold validation, không động đến test):</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Fold</th>
+<th>mAP@0.5</th>
+<th>mAP@0.5:0.95</th>
+<th>Precision</th>
+<th>Recall</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>0,588</td>
+<td>0,299</td>
+<td>0,549</td>
+<td>0,601</td>
+</tr>
+<tr>
+<td>2</td>
+<td>0,647</td>
+<td>0,323</td>
+<td>0,536</td>
+<td>0,713</td>
+</tr>
+<tr>
+<td>3</td>
+<td>0,531</td>
+<td>0,277</td>
+<td>0,476</td>
+<td>0,663</td>
+</tr>
+<tr>
+<td>Trung bình</td>
+<td>0,589 ± 0,058</td>
+<td>0,299 ± 0,023</td>
+<td>0,520</td>
+<td>0,659</td>
+</tr>
+</tbody>
+</table></div>
+<p>Suy luận mất khoảng 20 ms mỗi ảnh trên GPU Tesla T4. Mỗi fold huấn luyện trong 11 đến 13 phút, epoch tốt nhất lần lượt là 12, 9 và 9.</p>
+<p>Một lần chạy 3 fold trước đó với cùng cấu hình, làm khi xác nhận lựa chọn của Optuna, cho mAP@0.5:0.95 là 0,296 ± 0,028, nên hai lần chạy lệch nhau khoảng 0,003. Lưu ý đó là cùng một seed, nên nó cho thấy việc huấn luyện lặp lại được, chứ chưa cho thấy kết quả ổn định giữa các seed. Mình cũng không khẳng định tuning cải thiện được bao nhiêu: baseline chỉ là lần chạy smoke 3 epoch, nên so nó với mô hình đã tuning sẽ lẫn tác dụng của tuning với việc đơn giản là huấn luyện lâu hơn. Vì vậy mức tăng từ 0,41 ở lần smoke lên khoảng 0,60 trên fold 1 sau tuning không phải là mức cải thiện nhờ tuning, và mình không báo cáo nó như vậy. Con số công bằng là kết quả 3 fold ở trên.</p>
+<p>Trên tập test giữ riêng, trang demo ghi mAP@0.5:0.95 trung bình 3 fold là 0,287 ± 0,028.</p>
+<h2>Phân tích lỗi</h2>
+<p>Mình viết một script ghép dự đoán với nhãn ở IoU 0,5 và score từ 0,25 trở lên, rồi phân mỗi lỗi vào một nguyên nhân. Trên ba fold có 1.213 người được gán nhãn: 800 true positive, 745 false positive và 413 false negative.</p>
+<ul>
+<li><strong>False positive (745).</strong> 488 (65%) là nhầm lớp: box nằm trên một người thật nhưng gán sai nhãn. 129 box đúng lớp nhưng định vị lệch (IoU từ 0,1 đến 0,5), 85 box sai lớp chỉ chồng một phần lên người, 38 box nằm hẳn trên nền và 5 box trùng. 216 false positive có score từ 0,7 trở lên, trong đó 146 là nhầm lớp, nên điểm tin cậy không báo hiệu được loại lỗi phổ biến nhất.</li>
+<li><strong>False negative (413).</strong> 147 người bị che bởi một box sai lớp, 138 người có box đúng lớp nhưng score dưới 0,25, 78 người được định vị kém và 50 người bị bỏ sót hoàn toàn. Tỉ lệ bỏ sót khác nhau theo lớp: 140 trên 592 người Drowning (24%) so với 273 trên 621 người Swimming (44%).</li>
+<li><strong>Kích thước.</strong> Recall với box lớn là 0,68 đến 0,77 tùy fold, còn với box vừa là 0,30 đến 0,48. Các detection đúng có IoU trung bình 0,77 và khoảng 61% trong số đó đạt IoU 0,75.</li>
+<li><strong>Theo video.</strong> Lỗi tập trung. Một video 142 ảnh ở fold 3 tạo ra 116 trong 293 false positive của fold đó, 71 cái là nhầm lớp. Các fold cân bằng theo số ảnh nên từng video lớn có sức nặng lớn, đó cũng là một phần lý do mAP@0.5 dao động từ 0,531 đến 0,647.</li>
+</ul>
+<p>Điểm yếu chính vì vậy là phân biệt Drowning với Swimming trên một người đã được tìm thấy, nhiều hơn là tìm ra người.</p>
+<h2>Demo</h2>
+<p>Mình làm một app Gradio nhỏ có hai tab. Tab Ảnh vẽ khung Drowning màu đỏ và Swimming màu xanh kèm score, có thanh trượt đổi ngưỡng score. Tab Video chạy mô hình từng khung hình (có thể chỉ lấy 1 trong mỗi N khung) và trả về video đã vẽ khung, kèm các giây có Drowning. Mỗi khung được xử lý độc lập, không theo dõi người qua thời gian, nên nhãn có thể đổi qua lại giữa Drowning và Swimming giữa các khung hình. Demo dùng checkpoint của fold 2, fold tốt nhất trên validation. Một bản chạy trên Hugging Face Space bằng CPU, mỗi ảnh mất vài trăm mili giây.</p>
+<h2>Hạn chế và hướng tiếp theo</h2>
+<ul>
+<li>mAP@0.5:0.95 khoảng 0,30 là khiêm tốn. Ở IoU 0,75, mAP trung bình tụt xuống 0,264, và precision 0,52 nghĩa là khoảng một trong hai khung được hiển thị là sai.</li>
+<li>90 video là ít, và các fold chỉ có 19 đến 25 video nên một cách chọn video khác có thể làm số liệu dịch chuyển.</li>
+<li>Chỉ một seed. Mình chưa lặp lại với các seed khác.</li>
+<li>Cảnh đông người gần như chưa được kiểm tra (15 ảnh có từ ba box trở lên).</li>
+<li>Đây là đồ án môn học, không phải hệ thống an toàn. Nó không được thay thế nhân viên cứu hộ hay việc giám sát hồ bơi thật, và trang demo cũng ghi rõ như vậy.</li>
+</ul>
+<p>Bước tiếp theo mình sẽ nhìn vào sự nhầm lẫn giữa Drowning và Swimming trước: lấy mẫu cân bằng theo lớp, mô hình mức video dùng nhiều khung hình, hoặc giai đoạn hai phân loại từng người đã được cắt ra.</p>
+<h2>Công cụ</h2>
+<p>Python, PyTorch và torchvision (SSD300 VGG16), Optuna, pycocotools, Gradio, GPU Tesla T4 để đo tốc độ, LaTeX cho báo cáo.</p>
+    </div>
+    <nav class="art-foot" aria-label="Dự án khác">
+      <a href="../index.html?lang=vi#p-drown"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="cvrp.html?lang=vi"><span>Dự án tiếp theo</span><b>Định tuyến xe bằng thuật toán di truyền (CVRP)</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Drowning detection with deep learning: the SSD300 part", "summary": "A four-person course project compared four object detectors on pool images. I owned SSD300: a baseline, an Optuna search and a three-fold confirmation split by video, which gave a mean mAP@0.5 of 0.589 and mAP@0.5:0.95 of 0.299, plus an error analysis and a Gradio demo."}, "vi": {"title": "Phát hiện đuối nước bằng học sâu: phần SSD300 của mình", "summary": "Đồ án môn học nhóm bốn người so sánh bốn mô hình phát hiện đối tượng trên ảnh hồ bơi. Mình phụ trách SSD300: baseline, tìm siêu tham số bằng Optuna và xác nhận 3 fold chia theo video, đạt mAP@0.5 trung bình 0,589 và mAP@0.5:0.95 trung bình 0,299, kèm phân tích lỗi và demo Gradio."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

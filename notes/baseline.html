@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why I test forecasts against a no-change baseline – Lê Thành Danh</title>
+<meta name="description" content="In a rolling backtest over 51 US states, LightGBM cut hospital-occupancy forecast error by 42% against a forecast that assumes nothing changes, but the simpler ETS model was better at 7 days.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">COVID-19 forecasting</p>
+      <h1>Why I test forecasts against a no-change baseline</h1>
+      <p class="lede">In a rolling backtest over 51 US states, LightGBM cut hospital-occupancy forecast error by 42% against a forecast that assumes nothing changes, but the simpler ETS model was better at 7 days.</p>
+      <p class="meta"><span>Dec 2026</span><span>4 min read</span></p>
+    </header>
+    <div class="prose">
+<p>When I rebuilt my COVID-19 notebooks into a tested pipeline, I wanted every forecast number to answer one question: better than what? For hospital occupancy, the honest comparison is a forecast that does nothing at all.</p>
+<h2>The bar to beat</h2>
+<p>The naive forecast says that in 7, 14 or 21 days a state will have the same number of COVID-19 patients in hospital as it has today. The target is the 7-day mean of patients per 100k residents, so "today" is already smoothed. Occupancy moves slowly, which makes no-change hard to beat at short horizons and a useful sanity check at long ones. If a model with occupancy lags, cases, deaths, test positivity, vaccination, mobility and policy features cannot beat it, those features are not earning their place.</p>
+<p>The naive model still needs intervals. I take the spread of h-day changes across all states over the previous 180 days and centre it on zero change.</p>
+<h2>The backtest</h2>
+<p>A single train/test split would tell me how a model did in one period. COVID-19 went through several very different periods, so I used a rolling-origin backtest. There are 21 forecast origins, one every 28 days from 27/01/2021 to 10/08/2022. At each origin every model is refit using only rows whose outcome was known by that day, then forecasts 7, 14 and 21 days ahead for all 50 states plus DC. That gives 21 × 51 × 3 = 3,213 forecasts per model, and every model is scored on the same ones.</p>
+<h2>Testing for leaks, and testing the tests</h2>
+<p>The easiest way to beat a baseline is to cheat by accident. A feature computed over a window that reaches past the forecast day, or a training filter that is off by a few days, lets the model see the future.</p>
+<p>The backtest asserts that no training row has an outcome dated after the origin. That catches the obvious mistake but not a feature that quietly reads a later value. So I added two tests that change the future and check that nothing before it moves. Both take the cleaned data and replace every numeric value after an origin with 7x + 3. One checks that the features for days up to the origin come out identical. The other checks that the forecasts made at the origin do not move, and also that the true outcomes did change, so the test cannot pass by doing nothing.</p>
+<p>A test that has never failed proves little, so I planted leaks in the code one at a time: five features that read a value 7 days ahead, and a training filter that admits outcomes up to 7 days past the origin, run once with the assertion and once without. Each of the seven runs made a test fail. One gap remains. The tests start from cleaned data, so they do not cover two cleaning steps that look slightly ahead: interpolation of short gaps, and a centred spike flag that the forecast features do not use.</p>
+<h2>Results by horizon</h2>
+<p>MAE (mean absolute error) is the average size of the miss in patients per 100k; lower is better. Bold marks the best model at each horizon.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Horizon</th>
+<th>Naive</th>
+<th>ETS</th>
+<th>LightGBM</th>
+<th>LightGBM + conformal</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>7 days</td>
+<td>2.19</td>
+<td><strong>0.92</strong></td>
+<td>1.07</td>
+<td>1.34</td>
+</tr>
+<tr>
+<td>14 days</td>
+<td>4.23</td>
+<td>2.40</td>
+<td><strong>2.38</strong></td>
+<td>2.74</td>
+</tr>
+<tr>
+<td>21 days</td>
+<td>5.93</td>
+<td>4.38</td>
+<td><strong>3.69</strong></td>
+<td>4.02</td>
+</tr>
+<tr>
+<td>All horizons</td>
+<td>4.12</td>
+<td>2.57</td>
+<td><strong>2.38</strong></td>
+<td>2.70</td>
+</tr>
+</tbody>
+</table></div>
+<p>Pooled over all horizons, LightGBM's MAE of 2.38 against the naive 4.12 is a 42% reduction. ETS, a damped-trend exponential smoothing model fitted per state on the last 120 days, gets 38%.</p>
+<p>The pooled number hides the more useful pattern. At 7 days ETS is best: MAE 0.92 against 1.07 for LightGBM, and WAPE 6.6% against 7.7%. At 14 days the two are almost tied. Only at 21 days does the global LightGBM model pull clearly ahead, with a 38% reduction against the naive forecast compared with 26% for ETS. If I only needed a one-week forecast, the simpler per-state model would be the better choice.</p>
+<p>This is why I put each number next to the naive one. A 42% cut sounds large on its own. Seeing the naive error rise from 2.19 at 7 days to 5.93 at 21 days shows how much harder the problem gets with distance, and where the gain actually comes from.</p>
+<h2>What I would check next</h2>
+<p>These errors are optimistic. The data is the final, revised version of each series, not what was known on each day, so a real-time forecast would have seen noisier inputs. Re-running the backtest on data as it was first published would be my first check, if those versions can be found. I would also extend the leak tests to cover the cleaning steps, and look at results state by state, because every figure here is pooled over 51 states. The target is also a 7-day mean, which is smoother and easier to forecast than daily counts.</p>
+<p>Source: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a> (full tables in <code>reports/backtest_summary.md</code>)</p>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="coverage.html"><span>Next note</span><b>Making a 95% interval actually cover 95%</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Dự báo COVID-19</p>
+      <h1>Vì sao mình luôn so dự báo với baseline &quot;không đổi&quot;</h1>
+      <p class="lede">Trong backtest cuốn chiếu trên 51 bang của Mỹ, LightGBM giảm 42% sai số dự báo số bệnh nhân nằm viện so với cách dự báo &quot;mọi thứ giữ nguyên&quot;, nhưng ở tầm 7 ngày thì mô hình ETS đơn giản hơn lại tốt hơn.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>5 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Khi dựng lại các notebook phân tích COVID-19 thành một pipeline có kiểm thử, mình muốn mỗi con số dự báo đều trả lời được một câu hỏi: tốt hơn so với cái gì? Với số bệnh nhân nằm viện, phép so sánh trung thực nhất là so với một dự báo không làm gì cả.</p>
+<h2>Mốc phải vượt qua</h2>
+<p>Dự báo naive (ngây thơ) giả định rằng sau 7, 14 hay 21 ngày nữa, số bệnh nhân COVID-19 đang nằm viện ở một bang vẫn bằng đúng hôm nay. Đây chính là baseline, tức mốc so sánh. Biến mục tiêu là trung bình 7 ngày của số bệnh nhân trên 100.000 dân, nên "hôm nay" vốn đã được làm mượt. Số người nằm viện thay đổi chậm, vì vậy baseline "không đổi" rất khó thắng ở tầm ngắn và là phép thử hữu ích ở tầm dài. Nếu một mô hình có đủ độ trễ của số nằm viện, số ca, số tử vong, tỉ lệ xét nghiệm dương tính, tiêm chủng, di chuyển và mức độ giãn cách mà vẫn không thắng được nó, thì các đặc trưng đó chưa xứng đáng có mặt.</p>
+<p>Mô hình naive vẫn cần khoảng dự báo. Mình lấy độ phân tán của mức thay đổi sau h ngày ở tất cả các bang trong 180 ngày gần nhất, rồi đặt tâm tại mức thay đổi bằng 0.</p>
+<h2>Thiết kế backtest</h2>
+<p>Backtest là chạy lại mô hình trên dữ liệu quá khứ như thể đang dự báo thật. Nếu chỉ chia train/test một lần, mình chỉ biết mô hình làm tốt đến đâu trong một giai đoạn. COVID-19 đi qua nhiều giai đoạn rất khác nhau, nên mình dùng backtest cuốn chiếu (rolling-origin). Có 21 mốc dự báo, cứ 28 ngày một mốc, từ 27/01/2021 đến 10/08/2022. Tại mỗi mốc, mọi mô hình được huấn luyện lại chỉ với những dòng có kết quả đã biết tính đến ngày đó, rồi dự báo trước 7, 14 và 21 ngày cho cả 50 bang và DC. Như vậy mỗi mô hình có 21 × 51 × 3 = 3.213 dự báo, và mọi mô hình được chấm trên cùng một tập.</p>
+<h2>Kiểm tra rò rỉ dữ liệu, và kiểm tra chính các bài kiểm tra</h2>
+<p>Cách dễ nhất để thắng baseline là vô tình gian lận. Một đặc trưng tính trên cửa sổ vượt quá ngày dự báo, hay một bộ lọc dữ liệu huấn luyện lệch vài ngày, là đủ để mô hình nhìn thấy tương lai.</p>
+<p>Backtest có một câu lệnh assert: không dòng huấn luyện nào được có kết quả sau ngày mốc. Câu này bắt được lỗi hiển nhiên, nhưng không bắt được một đặc trưng lặng lẽ đọc giá trị của ngày sau. Vì vậy mình viết thêm hai test theo kiểu thay đổi tương lai rồi xem quá khứ có xê dịch không. Cả hai lấy dữ liệu đã làm sạch và thay mọi giá trị số sau ngày mốc bằng 7x + 3. Test thứ nhất kiểm tra các đặc trưng của những ngày tính đến ngày mốc phải giống hệt trước khi thay. Test thứ hai kiểm tra dự báo tại ngày mốc không thay đổi, đồng thời kiểm tra rằng kết quả thực tế quả thật đã đổi, để test không thể "đạt" chỉ vì không làm gì.</p>
+<p>Một test chưa bao giờ báo lỗi thì chứng minh được rất ít, nên mình lần lượt cài lỗi rò rỉ vào code: năm đặc trưng đọc giá trị của 7 ngày sau, và một bộ lọc huấn luyện cho lọt kết quả đến 7 ngày sau ngày mốc, chạy một lần có assert và một lần không. Cả bảy lần chạy đều làm ít nhất một test báo lỗi. Vẫn còn một chỗ hở: các test bắt đầu từ dữ liệu đã làm sạch, nên chưa bao được hai bước làm sạch có nhìn trước một chút, là nội suy các khoảng trống ngắn và cờ đánh dấu đột biến dùng cửa sổ đặt giữa (cờ này không được dùng làm đặc trưng dự báo).</p>
+<h2>Kết quả theo tầm dự báo</h2>
+<p>MAE (sai số tuyệt đối trung bình) là độ lệch trung bình tính bằng số bệnh nhân trên 100.000 dân; càng thấp càng tốt. Chữ đậm là mô hình tốt nhất ở mỗi tầm.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Tầm dự báo</th>
+<th>Naive</th>
+<th>ETS</th>
+<th>LightGBM</th>
+<th>LightGBM + conformal</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>7 ngày</td>
+<td>2,19</td>
+<td><strong>0,92</strong></td>
+<td>1,07</td>
+<td>1,34</td>
+</tr>
+<tr>
+<td>14 ngày</td>
+<td>4,23</td>
+<td>2,40</td>
+<td><strong>2,38</strong></td>
+<td>2,74</td>
+</tr>
+<tr>
+<td>21 ngày</td>
+<td>5,93</td>
+<td>4,38</td>
+<td><strong>3,69</strong></td>
+<td>4,02</td>
+</tr>
+<tr>
+<td>Gộp cả ba tầm</td>
+<td>4,12</td>
+<td>2,57</td>
+<td><strong>2,38</strong></td>
+<td>2,70</td>
+</tr>
+</tbody>
+</table></div>
+<p>Gộp cả ba tầm, MAE của LightGBM là 2,38 so với 4,12 của naive, tức giảm 42%. ETS, mô hình làm trơn hàm mũ có xu hướng tắt dần, khớp riêng cho từng bang trên 120 ngày gần nhất, giảm được 38%.</p>
+<p>Con số gộp che mất điều đáng chú ý hơn. Ở tầm 7 ngày, ETS tốt nhất: MAE 0,92 so với 1,07 của LightGBM, WAPE 6,6% so với 7,7%. Ở tầm 14 ngày hai mô hình gần như ngang nhau. Chỉ đến tầm 21 ngày, mô hình LightGBM chung cho mọi bang mới bỏ xa rõ rệt, giảm 38% so với naive trong khi ETS giảm 26%. Nếu chỉ cần dự báo một tuần, mô hình đơn giản theo từng bang là lựa chọn tốt hơn.</p>
+<p>Đó là lý do mình luôn đặt mỗi con số cạnh con số của naive. Giảm 42% nghe thì lớn. Nhưng khi thấy sai số của chính naive tăng từ 2,19 ở tầm 7 ngày lên 5,93 ở tầm 21 ngày, người đọc hiểu bài toán khó lên bao nhiêu theo khoảng cách, và phần cải thiện thật sự đến từ đâu.</p>
+<h2>Mình sẽ kiểm tra gì tiếp theo</h2>
+<p>Các sai số này đang lạc quan. Dữ liệu là phiên bản cuối cùng, đã được sửa lại, của từng chuỗi, chứ không phải những gì người ta biết vào đúng ngày đó, nên một dự báo thời gian thực sẽ gặp đầu vào nhiễu hơn. Việc đầu tiên mình muốn làm là chạy lại backtest trên dữ liệu như lúc mới công bố, nếu tìm được các phiên bản đó. Mình cũng muốn mở rộng test rò rỉ để bao cả bước làm sạch, và xem kết quả theo từng bang, vì mọi con số ở đây đều gộp chung 51 bang. Ngoài ra, biến mục tiêu là trung bình 7 ngày, mượt hơn và dễ dự báo hơn số liệu theo ngày.</p>
+<p>Mã nguồn: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a> (bảng đầy đủ ở <code>reports/backtest_summary.md</code>)</p>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="coverage.html?lang=vi"><span>Bài tiếp theo</span><b>Làm cho khoảng 95% thật sự bao được 95%</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Why I test forecasts against a no-change baseline", "summary": "In a rolling backtest over 51 US states, LightGBM cut hospital-occupancy forecast error by 42% against a forecast that assumes nothing changes, but the simpler ETS model was better at 7 days."}, "vi": {"title": "Vì sao mình luôn so dự báo với baseline \"không đổi\"", "summary": "Trong backtest cuốn chiếu trên 51 bang của Mỹ, LightGBM giảm 42% sai số dự báo số bệnh nhân nằm viện so với cách dự báo \"mọi thứ giữ nguyên\", nhưng ở tầm 7 ngày thì mô hình ETS đơn giản hơn lại tốt hơn."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

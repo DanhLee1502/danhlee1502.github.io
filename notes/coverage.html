@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Making a 95% interval actually cover 95% – Lê Thành Danh</title>
+<meta name="description" content="LightGBM&#x27;s 95% intervals contained the outcome only 81.8% of the time; conformal calibration raised that to 90.1%, at the cost of wider intervals and a slightly worse median.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">COVID-19 forecasting</p>
+      <h1>Making a 95% interval actually cover 95%</h1>
+      <p class="lede">LightGBM&#x27;s 95% intervals contained the outcome only 81.8% of the time; conformal calibration raised that to 90.1%, at the cost of wider intervals and a slightly worse median.</p>
+      <p class="meta"><span>Dec 2026</span><span>4 min read</span></p>
+    </header>
+    <div class="prose">
+<p>A forecast of hospital occupancy is more useful as a range than as a single number: a planner wants to know how bad the next weeks could plausibly get. In my COVID-19 backtest every model produces an 80% and a 95% interval. This note is about whether those percentages mean anything.</p>
+<h2>How I measured it</h2>
+<p>Coverage is the share of forecasts whose interval contains the actual outcome. Over 3,213 forecasts per model (21 origins × 51 states × 3 horizons), a well-calibrated 95% interval should contain the outcome about 95% of the time.</p>
+<p>Coverage alone can be gamed by making intervals huge, so I also report the mean width and the interval score. The interval score is the width plus a penalty of 2/α times the distance by which the outcome falls outside. For a 95% interval, α = 0.05, so every unit of miss costs 40 units of width. Lower is better.</p>
+<h2>Raw quantile intervals were too narrow</h2>
+<p>The LightGBM model is one global model for each of five quantiles (2.5%, 10%, 50%, 90% and 97.5%). Its median had the lowest error of the four models, but its "95%" interval contained the outcome only 81.8% of the time, and its 80% interval only 62.8%. Coverage also fell as the horizon grew: 86.3% at 7 days, 81.7% at 14 and 77.3% at 21. Quantile models fitted to past data learn how noisy the past was. Nothing in that fit tells them they are overconfident about the future.</p>
+<h2>Conformal calibration</h2>
+<p>Conformalized quantile regression (Romano et al., 2019) corrects intervals with errors measured on data the model did not train on. At each origin I train a second copy of the model without the last 28 days. Those 28 days, whose outcomes are already known at the origin, become the calibration set.</p>
+<p>For each calibration point I compute how far the outcome fell outside the interval, negative when it fell inside. I take the finite-sample 95% quantile of those scores and add it to both ends of every new interval. Intervals that were too narrow widen; intervals that were too wide shrink. This is done separately for each horizon. A unit test checks the mechanics on synthetic data: intervals that start too narrow must reach 93–97% coverage at 95%, and 77–83% at 80%, after the adjustment.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Model, all horizons</th>
+<th>95% coverage</th>
+<th>Mean 95% width</th>
+<th>95% interval score</th>
+<th>MAE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Naive (no change)</td>
+<td>88.4%</td>
+<td>21.69</td>
+<td>33.91</td>
+<td>4.12</td>
+</tr>
+<tr>
+<td>LightGBM</td>
+<td>81.8%</td>
+<td>7.95</td>
+<td>22.96</td>
+<td>2.38</td>
+</tr>
+<tr>
+<td>LightGBM + conformal</td>
+<td>90.1%</td>
+<td>11.20</td>
+<td>19.68</td>
+<td>2.70</td>
+</tr>
+</tbody>
+</table></div>
+<p>Width, interval score and MAE are in patients per 100k residents.</p>
+<h2>The trade-off</h2>
+<p>Coverage of the 95% interval rose from 81.8% to 90.1%, and of the 80% interval from 62.8% to 72.2%. The intervals became about 41% wider on average, but they are still roughly half as wide as the naive model's while covering the outcome more often. The interval score improved from 22.96 to 19.68, the best of the four models.</p>
+<p>The cost is the median. MAE went from 2.38 to 2.70, because the calibrated model trains on 28 fewer days. If I needed only a point forecast I would use the uncalibrated model; if I needed a range, the calibrated one.</p>
+<h2>Where it still misses</h2>
+<p>90.1% is not 95%, and pooled over horizons no model reaches the nominal 95%. The misses are not spread evenly. They cluster at the start of the Delta and Omicron surges. For the conformal model, 95% coverage was 69% at the 14/07/2021 origin and 41% at the 29/12/2021 origin, against 81–100% at the other 19 origins.</p>
+<p>The reason is the assumption conformal prediction rests on. Its guarantee holds when calibration errors and future errors are exchangeable, which roughly means they come from the same distribution. The 28 days before a surge are calm, so the errors measured there are small and the correction is small. The next 21 days are not calm. A surge is exactly the moment when the recent past says little about the near future, and recalibrating on that recent past cannot fix it.</p>
+<h2>Limitations</h2>
+<ul>
+<li>Intervals are calibrated per horizon, not per state, so coverage for an individual state can be well off the pooled figure.</li>
+<li>The data is the final, revised version of each series, not what was known on each day. Real-time forecasts would have seen noisier values, so these errors are optimistic.</li>
+<li>The target is a 7-day mean, which is smoother and easier to forecast than daily counts.</li>
+</ul>
+<p>Source: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a> (metrics in <code>reports/backtest_metrics.csv</code>)</p>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="llm-confirm.html"><span>Next note</span><b>Letting an LLM enter data without trusting it blindly</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Dự báo COVID-19</p>
+      <h1>Làm cho khoảng 95% thật sự bao được 95%</h1>
+      <p class="lede">Khoảng dự báo 95% của LightGBM chỉ chứa kết quả thực tế 81,8% số lần; hiệu chỉnh conformal nâng lên 90,1%, đổi lại khoảng rộng hơn và trung vị kém chính xác hơn một chút.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>5 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Dự báo số bệnh nhân nằm viện hữu ích hơn khi đi kèm một khoảng, chứ không chỉ một con số: người lập kế hoạch cần biết vài tuần tới có thể tệ đến mức nào. Trong backtest COVID-19 của mình, mô hình nào cũng đưa ra khoảng 80% và khoảng 95%. Bài này xem những con số phần trăm đó có thật sự đúng không.</p>
+<h2>Đo bằng cách nào</h2>
+<p>Độ bao phủ (coverage) là tỉ lệ dự báo có khoảng chứa được kết quả thực tế. Với 3.213 dự báo mỗi mô hình (21 mốc × 51 bang × 3 tầm dự báo), một khoảng 95% được hiệu chỉnh tốt phải chứa kết quả khoảng 95% số lần.</p>
+<p>Chỉ nhìn độ bao phủ thì dễ bị lừa, vì cứ nới khoảng thật rộng là bao được hết. Nên mình báo cáo thêm độ rộng trung bình và interval score (điểm khoảng). Interval score bằng độ rộng của khoảng cộng một mức phạt 2/α nhân với khoảng cách kết quả nằm ngoài. Với khoảng 95% thì α = 0,05, nghĩa là mỗi đơn vị trượt ra ngoài bị tính bằng 40 đơn vị độ rộng. Càng thấp càng tốt.</p>
+<h2>Khoảng phân vị gốc quá hẹp</h2>
+<p>Mô hình LightGBM gồm một mô hình chung cho mỗi phân vị trong năm phân vị (2,5%, 10%, 50%, 90% và 97,5%). Trung vị của nó có sai số thấp nhất trong bốn mô hình, nhưng khoảng "95%" chỉ chứa kết quả 81,8% số lần, còn khoảng 80% chỉ 62,8%. Độ bao phủ còn giảm dần khi tầm dự báo xa hơn: 86,3% ở 7 ngày, 81,7% ở 14 ngày và 77,3% ở 21 ngày. Mô hình phân vị học từ dữ liệu quá khứ thì biết quá khứ nhiễu đến đâu, nhưng không có gì trong quá trình học cho nó biết mình đang quá tự tin về tương lai.</p>
+<h2>Hiệu chỉnh conformal</h2>
+<p>Conformal prediction là cách hiệu chỉnh khoảng dự báo dựa trên sai số đo trên dữ liệu mà mô hình không được học. Mình dùng biến thể conformalized quantile regression (Romano và cộng sự, 2019). Tại mỗi mốc, mình huấn luyện thêm một bản sao của mô hình nhưng bỏ ra 28 ngày gần nhất. 28 ngày đó, vốn đã có kết quả tại ngày mốc, trở thành tập hiệu chỉnh.</p>
+<p>Với mỗi điểm trong tập hiệu chỉnh, mình tính kết quả thực tế nằm ngoài khoảng bao xa (âm nếu nằm trong). Mình lấy phân vị 95% có hiệu chỉnh cỡ mẫu hữu hạn của các giá trị này, rồi cộng vào cả hai đầu của mọi khoảng mới. Khoảng nào quá hẹp sẽ được nới ra, khoảng nào quá rộng sẽ thu lại. Việc này làm riêng cho từng tầm dự báo. Có một unit test kiểm tra cơ chế trên dữ liệu giả lập: các khoảng ban đầu quá hẹp, sau khi hiệu chỉnh phải đạt độ bao phủ 93–97% với khoảng 95%, và 77–83% với khoảng 80%.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Mô hình, gộp ba tầm</th>
+<th>Bao phủ 95%</th>
+<th>Độ rộng TB khoảng 95%</th>
+<th>Interval score 95%</th>
+<th>MAE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Naive (không đổi)</td>
+<td>88,4%</td>
+<td>21,69</td>
+<td>33,91</td>
+<td>4,12</td>
+</tr>
+<tr>
+<td>LightGBM</td>
+<td>81,8%</td>
+<td>7,95</td>
+<td>22,96</td>
+<td>2,38</td>
+</tr>
+<tr>
+<td>LightGBM + conformal</td>
+<td>90,1%</td>
+<td>11,20</td>
+<td>19,68</td>
+<td>2,70</td>
+</tr>
+</tbody>
+</table></div>
+<p>Độ rộng, interval score và MAE (sai số tuyệt đối trung bình) tính bằng số bệnh nhân trên 100.000 dân.</p>
+<h2>Được và mất</h2>
+<p>Độ bao phủ của khoảng 95% tăng từ 81,8% lên 90,1%, của khoảng 80% tăng từ 62,8% lên 72,2%. Khoảng trung bình rộng thêm khoảng 41%, nhưng vẫn chỉ bằng khoảng một nửa khoảng của mô hình naive mà lại bao được kết quả nhiều hơn. Interval score giảm từ 22,96 xuống 19,68, tốt nhất trong bốn mô hình.</p>
+<p>Cái giá phải trả nằm ở trung vị. MAE tăng từ 2,38 lên 2,70, vì mô hình đã hiệu chỉnh được huấn luyện với ít hơn 28 ngày dữ liệu. Nếu chỉ cần một con số dự báo, mình dùng mô hình chưa hiệu chỉnh; nếu cần một khoảng, mình dùng mô hình đã hiệu chỉnh.</p>
+<h2>Vẫn trượt ở đâu</h2>
+<p>90,1% chưa phải 95%, và khi gộp các tầm thì không mô hình nào đạt đúng mức danh nghĩa 95%. Các lần trượt không rải đều. Chúng dồn vào lúc bắt đầu các đợt bùng phát Delta và Omicron. Với mô hình conformal, độ bao phủ 95% chỉ còn 69% tại mốc 14/07/2021 và 41% tại mốc 29/12/2021, trong khi ở 19 mốc còn lại là 81–100%.</p>
+<p>Nguyên nhân nằm ở giả định mà conformal dựa vào. Cam kết về độ bao phủ chỉ đúng khi sai số trên tập hiệu chỉnh và sai số trong tương lai có tính hoán đổi (exchangeability), nói gần đúng là đến từ cùng một phân phối. 28 ngày trước một đợt bùng phát thường yên ả, nên sai số đo được nhỏ và lượng hiệu chỉnh cũng nhỏ. 21 ngày sau đó thì không yên ả. Đợt bùng phát chính là lúc quá khứ gần nói rất ít về tương lai gần, và hiệu chỉnh lại dựa trên quá khứ gần đó thì không sửa được.</p>
+<h2>Hạn chế</h2>
+<ul>
+<li>Khoảng được hiệu chỉnh theo từng tầm dự báo, không theo từng bang, nên độ bao phủ ở một bang cụ thể có thể lệch xa con số gộp.</li>
+<li>Dữ liệu là phiên bản cuối cùng, đã được sửa lại, của từng chuỗi, không phải những gì người ta biết vào đúng ngày đó. Dự báo thời gian thực sẽ gặp số liệu nhiễu hơn, nên các sai số ở đây đang lạc quan.</li>
+<li>Biến mục tiêu là trung bình 7 ngày, mượt hơn và dễ dự báo hơn số liệu theo ngày.</li>
+</ul>
+<p>Mã nguồn: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a> (số liệu ở <code>reports/backtest_metrics.csv</code>)</p>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="llm-confirm.html?lang=vi"><span>Bài tiếp theo</span><b>Cho LLM nhập dữ liệu mà không tin nó mù quáng</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Making a 95% interval actually cover 95%", "summary": "LightGBM's 95% intervals contained the outcome only 81.8% of the time; conformal calibration raised that to 90.1%, at the cost of wider intervals and a slightly worse median."}, "vi": {"title": "Làm cho khoảng 95% thật sự bao được 95%", "summary": "Khoảng dự báo 95% của LightGBM chỉ chứa kết quả thực tế 81,8% số lần; hiệu chỉnh conformal nâng lên 90,1%, đổi lại khoảng rộng hơn và trung vị kém chính xác hơn một chút."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

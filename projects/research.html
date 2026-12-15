@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Do ICU mortality models stay reliable as care changes? Sepsis prediction under temporal drift – Lê Thành Danh</title>
+<meta name="description" content="A study of 12,528 adult sepsis ICU stays in MIMIC-IV (2008–2019) asking whether models frozen on early data keep their calibration on later years; manuscript in preparation, not yet submitted.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Research</p>
+      <h1>Do ICU mortality models stay reliable as care changes? Sepsis prediction under temporal drift</h1>
+      <p class="lede">A study of 12,528 adult sepsis ICU stays in MIMIC-IV (2008–2019) asking whether models frozen on early data keep their calibration on later years; manuscript in preparation, not yet submitted.</p>
+      <p class="meta"><span>Dec 2026</span><span>6 min read</span></p>
+    </header>
+    <div class="prose">
+<p>This is a research project (September 2026 to now) where I am the second author, working under faculty supervision. The manuscript is in preparation and has not been submitted or published, so this page only reports figures that are already public on my portfolio site, and it explains the ideas in plain words. I did the model training, the calibration evaluation, the figures and the first draft of the English manuscript. I did not do the cohort extraction. MIMIC-IV is used under a PhysioNet data use agreement, and no patient-level data is shared here.</p>
+<h2>The problem</h2>
+<p>A mortality model is trained on past patients and then used on future ones. That only works if the future looks like the past. In a hospital it often does not: treatment protocols change, patient mix changes, and coding and monitoring practices change. This is temporal drift. A model can keep ranking patients sensibly and still start giving the wrong absolute risks.</p>
+<p>That matters because a risk number is often used as a number. If a model says 15% and the true rate for such patients is 25%, a decision built on 15% is off, even if the model still puts sicker patients above healthier ones. The question of the study is whether ICU mortality models stay reliable across 12 years of changing care.</p>
+<h2>Data and setup</h2>
+<p>The data are 12,528 adult sepsis ICU stays from MIMIC-IV, covering 2008 to 2019. The design mimics real deployment:</p>
+<ul>
+<li>Train logistic regression and LightGBM on 37 clinical features.</li>
+<li>Tune them with Optuna (40 trials, 5-fold stratified cross-validation).</li>
+<li>Freeze both on 2008–2010 data, so nothing is updated afterwards.</li>
+<li>Test the frozen models on three later windows: 2011–13, 2014–16 and 2017–19.</li>
+<li>Compare against three established clinical scores: SOFA, SAPS II and OASIS.</li>
+</ul>
+<p>Freezing is the point of the design. If the models were retrained on each window, we could not see drift at all.</p>
+<h2>Measuring more than AUROC</h2>
+<p>Discrimination and calibration answer different questions, so I report both.</p>
+<ul>
+<li><strong>AUROC</strong> asks whether sicker patients get higher scores than healthier ones. It says nothing about whether the numbers are right.</li>
+<li><strong>O:E ratio</strong> is observed deaths divided by expected deaths (the sum of predicted risks). A value of 1 means the model predicts the right number of deaths overall. Above 1 means it predicts too few, below 1 too many.</li>
+<li><strong>Calibration slope</strong> checks whether the predictions are too extreme or too timid. A slope of 1 is ideal; below 1 usually means predictions are too spread out.</li>
+<li><strong>ICI</strong> (integrated calibration index) is the average gap between predicted and observed risk across the range. Smaller is better.</li>
+<li><strong>Brier score</strong> is the mean squared error of the predicted probabilities, mixing calibration and discrimination. Smaller is better.</li>
+</ul>
+<p>To show uncertainty I resample whole patients, not rows, 1,000 times (a patient-level bootstrap), so all records from one patient stay together. To test whether the AUROC gain from refitting is real, I use DeLong tests, which compare two AUROCs measured on the same patients.</p>
+<h2>What we found so far</h2>
+<p>Over these windows the mortality rate rose from 11.3% to 18.7%. The figures below are the ones already public on the site.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic regression O:E across later windows</td>
+<td>0.93–0.95</td>
+</tr>
+<tr>
+<td>SAPS II and OASIS O:E</td>
+<td>drifted to 1.59–1.68</td>
+</tr>
+<tr>
+<td>AUROC, both models vs the clinical scores</td>
+<td>higher in every window</td>
+</tr>
+<tr>
+<td>LightGBM AUROC regained by refitting on recent data</td>
+<td>0.023–0.029</td>
+</tr>
+</tbody>
+</table></div>
+<p>In plain words: as mortality rose, the logistic regression's expected deaths stayed close to the observed ones, while SAPS II and OASIS drifted: an O:E of 1.59–1.68 means 59–68% more deaths were observed than the scores expected. Both machine-learning models also ranked patients better than the scores in every window. I would not stretch this into "machine learning beats clinical scores" in general; it is one cohort and one set of windows.</p>
+<h2>Fixing drift: intercept updating or refitting</h2>
+<p>Two ways to repair a drifted model, from cheap to expensive.</p>
+<ul>
+<li><strong>Intercept updating</strong> shifts the model's baseline risk so the predicted average matches the new mortality rate. It is cheap and needs little data, but it keeps the old relationships between features and outcome and does not change how patients are ranked.</li>
+<li><strong>Refitting</strong> retrains the model on recent data. It can learn the new relationships, at the cost of needing enough recent data and a fresh validation.</li>
+</ul>
+<p>I compared the two. Refitting on recent data regained 0.023–0.029 of LightGBM AUROC. The AUROC gain is a point in favour of refitting: intercept updating cannot change AUROC by construction, because it moves every patient's risk by the same amount on the log-odds scale.</p>
+<h2>Limits and what is next</h2>
+<ul>
+<li>The manuscript has not been submitted yet, so the numbers here could still change before it is.</li>
+<li>One database. Whether these patterns hold in other hospitals is not something this study can say.</li>
+<li>I did not do the cohort extraction, so I do not describe how the stays were selected.</li>
+<li>The result reports drift in a particular direction (rising mortality). Other kinds of change could behave differently.</li>
+<li>The next step is finishing the manuscript, which is in preparation.</li>
+</ul>
+<h2>Tools</h2>
+<p>Python, logistic regression and LightGBM, Optuna, bootstrap and DeLong tests, MIMIC-IV under a PhysioNet data use agreement.</p>
+    </div>
+    <nav class="art-foot" aria-label="More projects">
+      <a href="../index.html#research"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="covid.html"><span>Next project</span><b>COVID-19 hospital forecasting: from course notebooks to a tested pipeline</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Nghiên cứu</p>
+      <h1>Mô hình dự đoán tử vong ở ICU có còn đáng tin khi cách điều trị thay đổi? Dự đoán tử vong do nhiễm khuẩn huyết khi dữ liệu trôi theo thời gian</h1>
+      <p class="lede">Nghiên cứu trên 12.528 lượt nằm ICU của bệnh nhân người lớn bị nhiễm khuẩn huyết trong MIMIC-IV (2008–2019), hỏi xem các mô hình huấn luyện trên dữ liệu đầu giai đoạn có giữ được độ hiệu chuẩn ở những năm sau; bản thảo đang chuẩn bị, chưa nộp.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>7 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Đây là một dự án nghiên cứu (từ 9/2026 đến nay) mà mình là tác giả thứ hai, dưới sự hướng dẫn của giảng viên. Bản thảo đang chuẩn bị, chưa nộp và chưa công bố, nên trang này chỉ nêu những con số đã công khai trên trang portfolio của mình, và giải thích các khái niệm bằng lời đơn giản. Mình huấn luyện mô hình, đánh giá độ hiệu chuẩn, vẽ các hình và viết bản nháp đầu của bản thảo tiếng Anh. Mình không làm phần trích xuất cohort. MIMIC-IV được dùng theo thoả thuận sử dụng dữ liệu của PhysioNet, và trang này không chia sẻ dữ liệu ở cấp bệnh nhân.</p>
+<h2>Vấn đề</h2>
+<p>Mô hình dự đoán tử vong được huấn luyện trên bệnh nhân trong quá khứ rồi dùng cho bệnh nhân trong tương lai. Cách này chỉ hiệu quả nếu tương lai giống quá khứ. Ở bệnh viện thì thường không: phác đồ điều trị thay đổi, cơ cấu bệnh nhân thay đổi, cách ghi mã và theo dõi cũng thay đổi. Đó là temporal drift (dữ liệu trôi theo thời gian). Một mô hình có thể vẫn xếp hạng bệnh nhân hợp lý mà bắt đầu cho ra mức rủi ro tuyệt đối sai.</p>
+<p>Điều này quan trọng vì con số rủi ro thường được dùng như một con số thật. Nếu mô hình nói 15% mà tỉ lệ thực của những bệnh nhân như vậy là 25%, quyết định dựa trên 15% sẽ lệch, kể cả khi mô hình vẫn xếp người nặng hơn lên trên người nhẹ hơn. Câu hỏi của nghiên cứu là: mô hình dự đoán tử vong ở ICU có còn đáng tin qua 12 năm thay đổi trong điều trị hay không.</p>
+<h2>Dữ liệu và thiết lập</h2>
+<p>Dữ liệu là 12.528 lượt nằm ICU của bệnh nhân người lớn bị nhiễm khuẩn huyết (sepsis) từ MIMIC-IV, trong khoảng 2008 đến 2019. Thiết kế mô phỏng việc triển khai thật:</p>
+<ul>
+<li>Huấn luyện hồi quy logistic và LightGBM trên 37 đặc trưng lâm sàng.</li>
+<li>Tinh chỉnh bằng Optuna (40 lượt thử, kiểm định chéo phân tầng 5-fold).</li>
+<li>Giữ cố định cả hai trên dữ liệu 2008–2010, sau đó không cập nhật gì.</li>
+<li>Kiểm tra các mô hình đã cố định trên ba giai đoạn sau: 2011–13, 2014–16 và 2017–19.</li>
+<li>So với ba thang điểm lâm sàng quen thuộc: SOFA, SAPS II và OASIS.</li>
+</ul>
+<p>Việc giữ cố định chính là điểm cốt lõi của thiết kế. Nếu mô hình được huấn luyện lại ở từng giai đoạn thì ta sẽ không thấy được drift.</p>
+<h2>Đo nhiều hơn AUROC</h2>
+<p>Khả năng phân biệt (discrimination) và độ hiệu chuẩn (calibration) trả lời hai câu hỏi khác nhau, nên mình báo cáo cả hai.</p>
+<ul>
+<li><strong>AUROC</strong> hỏi liệu bệnh nhân nặng hơn có được điểm cao hơn bệnh nhân nhẹ hơn hay không. Nó không nói gì về việc các con số có đúng hay không.</li>
+<li><strong>Tỷ số O:E</strong> là số ca tử vong quan sát được chia cho số ca kỳ vọng (tổng các rủi ro dự đoán). Giá trị 1 nghĩa là mô hình dự đoán đúng tổng số ca tử vong. Trên 1 là dự đoán thiếu, dưới 1 là dự đoán thừa.</li>
+<li><strong>Độ dốc hiệu chuẩn</strong> (calibration slope) cho biết dự đoán quá cực đoan hay quá rụt rè. Độ dốc 1 là lý tưởng; dưới 1 thường nghĩa là các dự đoán trải rộng quá mức.</li>
+<li><strong>ICI</strong> (integrated calibration index) là khoảng cách trung bình giữa rủi ro dự đoán và rủi ro quan sát trên toàn dải giá trị. Càng nhỏ càng tốt.</li>
+<li><strong>Điểm Brier</strong> là sai số bình phương trung bình của các xác suất dự đoán, gộp cả hiệu chuẩn và phân biệt. Càng nhỏ càng tốt.</li>
+</ul>
+<p>Để thể hiện độ bất định, mình lấy mẫu lại theo từng bệnh nhân chứ không theo từng dòng, 1.000 lần (bootstrap ở cấp bệnh nhân), để mọi bản ghi của cùng một bệnh nhân luôn đi cùng nhau. Để kiểm tra phần AUROC tăng thêm khi huấn luyện lại có thật hay không, mình dùng kiểm định DeLong, vốn so hai AUROC đo trên cùng một nhóm bệnh nhân.</p>
+<h2>Kết quả đến nay</h2>
+<p>Trong các giai đoạn này, tỷ lệ tử vong tăng từ 11,3% lên 18,7%. Các con số dưới đây là những số đã công khai trên trang.</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Kết quả</th>
+<th>Giá trị</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>O:E của hồi quy logistic ở các giai đoạn sau</td>
+<td>0,93–0,95</td>
+</tr>
+<tr>
+<td>O:E của SAPS II và OASIS</td>
+<td>lệch tới 1,59–1,68</td>
+</tr>
+<tr>
+<td>AUROC, cả hai mô hình so với các thang điểm</td>
+<td>cao hơn ở mọi giai đoạn</td>
+</tr>
+<tr>
+<td>AUROC của LightGBM lấy lại được nhờ huấn luyện lại trên dữ liệu gần đây</td>
+<td>0,023–0,029</td>
+</tr>
+</tbody>
+</table></div>
+<p>Nói đơn giản: khi tỷ lệ tử vong tăng, số ca tử vong kỳ vọng của hồi quy logistic vẫn sát với số quan sát, trong khi SAPS II và OASIS bị lệch: O:E bằng 1,59–1,68 nghĩa là số ca tử vong quan sát được nhiều hơn 59–68% so với số các thang điểm kỳ vọng. Cả hai mô hình học máy cũng xếp hạng bệnh nhân tốt hơn các thang điểm ở mọi giai đoạn. Mình sẽ không suy ra rằng "học máy thắng thang điểm lâm sàng" nói chung; đây chỉ là một cohort và một bộ giai đoạn.</p>
+<h2>Sửa drift: cập nhật hệ số chặn hay huấn luyện lại</h2>
+<p>Có hai cách sửa một mô hình bị drift, từ rẻ đến đắt.</p>
+<ul>
+<li><strong>Cập nhật hệ số chặn</strong> (intercept updating) dịch mức rủi ro nền của mô hình để mức dự đoán trung bình khớp với tỷ lệ tử vong mới. Cách này rẻ và cần ít dữ liệu, nhưng giữ nguyên quan hệ cũ giữa đặc trưng và kết cục, và không đổi cách xếp hạng bệnh nhân.</li>
+<li><strong>Huấn luyện lại</strong> (refitting) là học lại mô hình trên dữ liệu gần đây. Nó có thể học các quan hệ mới, đổi lại cần đủ dữ liệu gần đây và phải kiểm định lại.</li>
+</ul>
+<p>Mình đã so hai cách này. Huấn luyện lại trên dữ liệu gần đây giúp LightGBM lấy lại 0,023–0,029 AUROC. Phần tăng AUROC là một điểm nghiêng về phía huấn luyện lại: cập nhật hệ số chặn không thể làm đổi AUROC, vì nó dịch rủi ro của mọi bệnh nhân một lượng như nhau trên thang log-odds.</p>
+<h2>Giới hạn và bước tiếp theo</h2>
+<ul>
+<li>Bản thảo chưa được nộp, nên các con số ở đây vẫn có thể thay đổi trước khi nộp.</li>
+<li>Chỉ một cơ sở dữ liệu. Các mẫu hình này có đúng ở bệnh viện khác hay không thì nghiên cứu này không trả lời được.</li>
+<li>Mình không làm phần trích xuất cohort, nên không mô tả cách các lượt nằm viện được chọn.</li>
+<li>Kết quả nói về drift theo một hướng cụ thể (tỷ lệ tử vong tăng). Những kiểu thay đổi khác có thể cho kết quả khác.</li>
+<li>Bước tiếp theo là hoàn thiện bản thảo, hiện đang chuẩn bị.</li>
+</ul>
+<h2>Công cụ</h2>
+<p>Python, hồi quy logistic và LightGBM, Optuna, bootstrap và kiểm định DeLong, MIMIC-IV theo thoả thuận sử dụng dữ liệu của PhysioNet.</p>
+    </div>
+    <nav class="art-foot" aria-label="Dự án khác">
+      <a href="../index.html?lang=vi#research"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="covid.html?lang=vi"><span>Dự án tiếp theo</span><b>Dự báo số bệnh nhân COVID-19 nằm viện: từ notebook môn học thành pipeline có kiểm thử</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Do ICU mortality models stay reliable as care changes? Sepsis prediction under temporal drift", "summary": "A study of 12,528 adult sepsis ICU stays in MIMIC-IV (2008–2019) asking whether models frozen on early data keep their calibration on later years; manuscript in preparation, not yet submitted."}, "vi": {"title": "Mô hình dự đoán tử vong ở ICU có còn đáng tin khi cách điều trị thay đổi? Dự đoán tử vong do nhiễm khuẩn huyết khi dữ liệu trôi theo thời gian", "summary": "Nghiên cứu trên 12.528 lượt nằm ICU của bệnh nhân người lớn bị nhiễm khuẩn huyết trong MIMIC-IV (2008–2019), hỏi xem các mô hình huấn luyện trên dữ liệu đầu giai đoạn có giữ được độ hiệu chuẩn ở những năm sau; bản thảo đang chuẩn bị, chưa nộp."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

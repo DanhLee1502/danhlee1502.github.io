@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fix the data before the model: what a sign-language project taught me – Lê Thành Danh</title>
+<meta name="description" content="In a two-person project recognising 100 Vietnamese sign-language words, 530 groups of byte-identical duplicate videos would have leaked into the test set, and a plain Logistic Regression ended up level with a bidirectional GRU.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Sign-language recognition</p>
+      <h1>Fix the data before the model: what a sign-language project taught me</h1>
+      <p class="lede">In a two-person project recognising 100 Vietnamese sign-language words, 530 groups of byte-identical duplicate videos would have leaked into the test set, and a plain Logistic Regression ended up level with a bidirectional GRU.</p>
+      <p class="meta"><span>Dec 2026</span><span>4 min read</span></p>
+    </header>
+    <div class="prose">
+<p>For a course project we built a system that guesses one of 100 Vietnamese sign-language words from a short video, with a live webcam demo. It was a two-person project. Most of what I learned came before any model was trained, from checking the data.</p>
+<h2>Four problems in the dataset</h2>
+<p>The data is the PTIT ViSignLanguage-Video dataset (CC-BY-4.0, on Hugging Face). Its labelled folder holds 3,875 video files. Before training we found four problems.</p>
+<ol>
+<li><strong>Broken label names.</strong> The folder names had wrong Vietnamese diacritics because they were encoded as cp437 and read back as Mac Roman ("Cách ly" showed up as "C†ch ly"). Normalising to Unicode and mapping back 9 wrong characters gave exactly 100 labels.</li>
+<li><strong>Duplicates.</strong> Files with a suffix such as <code>_1</code> or <code>_2</code> looked like extra takes. We compared file hashes and all 530 of 530 groups were byte-identical to their original. The 3,875 files are really 2,806 distinct videos.</li>
+<li><strong>Leakage between splits.</strong> This follows from the duplicates. In a quick check, a random split by file put a byte-identical copy in the training set for 37.7% of test videos. A model could score well just by remembering them. We split by the original video ID instead, stratified by word, with a fixed seed.</li>
+<li><strong>Too-short videos.</strong> 4 videos had fewer than 10 frames in which both shoulders were visible, so they could not be normalised and were dropped. That leaves 2,802 videos, split 1,960 train, 420 validation and 422 test, with every word in all three sets.</li>
+</ol>
+<p>The duplicates were the easiest to miss: nothing errors out, and the numbers just look good.</p>
+<h2>From video to 142 numbers</h2>
+<p>We did not feed pixels to a network. MediaPipe extracts body and hand keypoints, and each frame becomes a vector of 142 numbers: 63 for each hand, 14 for the upper body, and 2 flags saying whether each hand was seen. Coordinates are centred on the midpoint of the shoulders and divided by shoulder width, and every video is resampled to 30 frames. One thing we could not fix: MediaPipe saw at least one hand in only 83.3% of frames, and in 257 videos more than half the frames had no hand at all. We tried a lower detection threshold and swapped colour channels. Neither helped enough, so we kept the data and recorded it as a limit.</p>
+<h2>A simple model held its own</h2>
+<p>The baseline is Logistic Regression on the mean and standard deviation of each feature over time, so it knows nothing about movement order. The other model is a bidirectional GRU with 531,044 parameters. On the test set the final run gave:</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Test top-1</th>
+<th>Test top-3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>0.874</td>
+<td>0.934</td>
+</tr>
+<tr>
+<td>Bidirectional GRU</td>
+<td>0.858</td>
+<td>0.936</td>
+</tr>
+</tbody>
+</table></div>
+<p>The slides we presented showed GRU at 87% and Logistic Regression at 86%; the saved results of the last run, above, put Logistic Regression slightly ahead instead. Either way, with 422 test videos the difference is a handful of clips, and the two models are level. On validation, Logistic Regression was also slightly ahead (0.824 against 0.814). Our reading is that the bottleneck is the amount of data, not the model.</p>
+<h2>What the webcam showed</h2>
+<p>The dataset has no signer IDs, so the same person may appear in both train and test, and 87% may be optimistic. To check, we recorded 5 words, 3 times each, on a laptop webcam. The first attempt got 5 of 15 right. The signer had copied the reference video like a mirror, using the wrong hand, and the model had learned the difference between left and right. After signing with the correct hand it reached 9 of 15. The word "Chân" went from 0 of 3 to 3 of 3.</p>
+<h2>Limits</h2>
+<p>The webcam test is small and optimistic: one signer, 15 clips, five words picked because the model recognised them best, and a second take made after seeing the first results. One word, "Nghỉ ngơi", stayed at 0 of 3, with hands visible in only 26% to 35% of frames. The next steps we noted are mirroring the data during training, adding more signers, and augmentation.</p>
+<p>Dataset: PTIT ViSignLanguage-Video, CC-BY-4.0.</p>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="k-hypothesis-testing.html"><span>Next note</span><b>Hypothesis testing from first principles: p-values, errors, power and many tests</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Nhận diện ngôn ngữ ký hiệu</p>
+      <h1>Sửa dữ liệu trước khi sửa mô hình: bài học từ đồ án ngôn ngữ ký hiệu</h1>
+      <p class="lede">Trong đồ án hai người nhận dạng 100 từ ngôn ngữ ký hiệu Việt Nam, 530 nhóm video trùng từng byte sẽ rò rỉ sang tập test, và một mô hình Logistic Regression đơn giản cuối cùng ngang với GRU hai chiều.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>5 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Trong một đồ án môn học, tụi mình làm hệ thống đoán một trong 100 từ ngôn ngữ ký hiệu Việt Nam từ một video ngắn, kèm demo trực tiếp bằng webcam. Đây là đồ án của hai người. Phần mình học được nhiều nhất nằm ở trước khi huấn luyện mô hình nào, tức là lúc kiểm tra dữ liệu.</p>
+<h2>Bốn vấn đề trong bộ dữ liệu</h2>
+<p>Dữ liệu là bộ PTIT ViSignLanguage-Video (CC-BY-4.0, đăng trên Hugging Face). Thư mục có nhãn gồm 3.875 file video. Trước khi huấn luyện, nhóm mình tìm ra bốn vấn đề.</p>
+<ol>
+<li><strong>Tên nhãn bị lỗi.</strong> Tên thư mục sai dấu tiếng Việt vì bị mã hóa theo cp437 rồi đọc nhầm thành Mac Roman ("Cách ly" hiện thành "C†ch ly"). Chuẩn hóa Unicode rồi đổi lại 9 ký tự sai thì ra đúng 100 nhãn.</li>
+<li><strong>File trùng lặp.</strong> Các file có đuôi như <code>_1</code>, <code>_2</code> trông như những lần quay thêm. Tụi mình băm nội dung file và thấy 530 trên 530 nhóm đều trùng từng byte với bản gốc. Vậy 3.875 file thực chất chỉ có 2.806 video khác nhau.</li>
+<li><strong>Rò rỉ giữa các tập.</strong> Đây là hệ quả của vấn đề trên. Khi tụi mình thử chia ngẫu nhiên theo file, 37,7% video test có bản sao y hệt nằm trong tập train. Mô hình chỉ cần nhớ là đạt điểm cao. Nhóm mình chia theo mã video gốc, giữ tỉ lệ từng từ, với seed cố định.</li>
+<li><strong>Video quá ngắn.</strong> Có 4 video dưới 10 frame nhìn thấy hai vai, không chuẩn hóa được nên bị loại. Còn lại 2.802 video, chia thành train 1.960, validation 420 và test 422, từ nào cũng có mặt ở cả ba tập.</li>
+</ol>
+<p>Trùng lặp là lỗi dễ bỏ sót nhất: không có gì báo lỗi, con số chỉ đẹp lên một cách giả tạo.</p>
+<h2>Từ video thành 142 con số</h2>
+<p>Tụi mình không đưa ảnh vào mạng. MediaPipe lấy keypoint của thân và hai bàn tay, mỗi frame thành một vector 142 số: 63 số cho mỗi tay, 14 số cho phần thân trên, và 2 cờ cho biết có thấy từng tay hay không. Tọa độ lấy trung điểm hai vai làm gốc và chia cho độ rộng vai, rồi mỗi video được đưa về 30 frame. Có một thứ tụi mình không sửa được: MediaPipe chỉ thấy ít nhất một tay ở 83,3% số frame, và có 257 video mà hơn một nửa số frame không thấy tay nào. Nhóm đã thử hạ ngưỡng phát hiện và đảo kênh màu, nhưng không đủ hiệu quả, nên giữ nguyên dữ liệu và ghi nhận đây là một giới hạn.</p>
+<h2>Mô hình đơn giản vẫn đủ sức</h2>
+<p>Mốc so sánh là Logistic Regression trên trung bình và độ lệch chuẩn của từng đặc trưng theo thời gian, nên nó không biết động tác nào xảy ra trước. Mô hình còn lại là GRU hai chiều với 531.044 tham số. Trên tập test, lần chạy cuối cho kết quả:</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>Mô hình</th>
+<th>Test top-1</th>
+<th>Test top-3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic Regression</td>
+<td>0,874</td>
+<td>0,934</td>
+</tr>
+<tr>
+<td>GRU hai chiều</td>
+<td>0,858</td>
+<td>0,936</td>
+</tr>
+</tbody>
+</table></div>
+<p>Slide nhóm mình trình bày ghi GRU 87% và Logistic Regression 86%; còn kết quả lưu lại của lần chạy cuối, như bảng trên, cho Logistic Regression nhỉnh hơn. Dù theo số nào thì với 422 video test, chênh lệch chỉ là vài clip, hai mô hình ngang nhau. Trên tập validation, Logistic Regression cũng nhỉnh hơn một chút (0,824 so với 0,814). Theo nhận định của nhóm mình, nút thắt nằm ở lượng dữ liệu chứ không phải mô hình.</p>
+<h2>Webcam cho thấy điều gì</h2>
+<p>Bộ dữ liệu không có mã người ký, nên cùng một người có thể xuất hiện ở cả train và test, và con số 87% có thể cao hơn thực tế. Để kiểm tra, tụi mình tự quay 5 từ, mỗi từ 3 lần, bằng webcam laptop. Lần đầu chỉ đúng 5 trên 15. Người ký đã làm theo video mẫu như soi gương nên dùng nhầm tay, mà mô hình thì phân biệt tay trái với tay phải. Sau khi ký đúng tay, kết quả lên 9 trên 15. Riêng từ "Chân" đi từ 0 trên 3 lên 3 trên 3.</p>
+<h2>Giới hạn</h2>
+<p>Phép thử webcam nhỏ và lạc quan: một người ký, 15 clip, 5 từ được chọn vì mô hình nhận tốt nhất, và lần quay sau đã sửa theo kết quả lần đầu. Từ "Nghỉ ngơi" vẫn 0 trên 3, với số frame thấy tay chỉ 26% đến 35%. Các bước tiếp theo nhóm đã ghi lại là lật gương dữ liệu khi huấn luyện, thêm người ký và tăng cường dữ liệu.</p>
+<p>Dữ liệu: PTIT ViSignLanguage-Video, CC-BY-4.0.</p>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="k-hypothesis-testing.html?lang=vi"><span>Bài tiếp theo</span><b>Kiểm định giả thuyết từ gốc: p-value, hai loại sai lầm, power và kiểm định nhiều lần</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Fix the data before the model: what a sign-language project taught me", "summary": "In a two-person project recognising 100 Vietnamese sign-language words, 530 groups of byte-identical duplicate videos would have leaked into the test set, and a plain Logistic Regression ended up level with a bidirectional GRU."}, "vi": {"title": "Sửa dữ liệu trước khi sửa mô hình: bài học từ đồ án ngôn ngữ ký hiệu", "summary": "Trong đồ án hai người nhận dạng 100 từ ngôn ngữ ký hiệu Việt Nam, 530 nhóm video trùng từng byte sẽ rò rỉ sang tập test, và một mô hình Logistic Regression đơn giản cuối cùng ngang với GRU hai chiều."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

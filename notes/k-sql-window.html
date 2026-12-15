@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Window functions for analysts: moving averages, rankings and streaks in SQL – Lê Thành Danh</title>
+<meta name="description" content="How PARTITION BY, ORDER BY and the frame clause decide which rows a window function sees, with runnable DuckDB examples for day-over-day change, 7-day means, top-N per group, gaps and islands and deduplication, and the mistakes that give quietly wrong numbers.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">Data engineering</p>
+      <h1>Window functions for analysts: moving averages, rankings and streaks in SQL</h1>
+      <p class="lede">How PARTITION BY, ORDER BY and the frame clause decide which rows a window function sees, with runnable DuckDB examples for day-over-day change, 7-day means, top-N per group, gaps and islands and deduplication, and the mistakes that give quietly wrong numbers.</p>
+      <p class="meta"><span>Dec 2026</span><span>11 min read</span></p>
+    </header>
+    <div class="prose">
+<p>Suppose you have one row per state per day with the number of new cases, and someone asks for three extra columns: the change from yesterday, the 7-day average, and the running total since the start of the month. A <code>GROUP BY</code> cannot do this, because it collapses many rows into one, and here every day must keep its own row. A self-join on "yesterday" works for the first column and becomes unreadable by the third. Window functions solve exactly this: they compute a value from a set of related rows and write it next to each row, without removing any.</p>
+<p>Every query in this article runs in DuckDB on a small simulated table, and every result table is the real output.</p>
+<h2>The idea: each row looks through a window</h2>
+<p>A window function is evaluated once per row. For that row it looks at a set of rows, the window, computes something over them, and returns one value. Three clauses define the window:</p>
+<ul>
+<li><code>PARTITION BY</code> splits the table into independent groups. A row never sees rows from another partition. For daily cases this is usually the state or the store.</li>
+<li><code>ORDER BY</code> sorts the rows inside each partition. It gives meaning to "previous", "next" and "the last 7".</li>
+<li>The <strong>frame</strong> picks which of the ordered rows around the current one go into the calculation, for example <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code>.</li>
+</ul>
+<figure><img loading="lazy" alt="Two rows of ten numbered boxes, one for the North partition and one for the South partition, separated by a dashed line labelled PARTITION BY state. In North the current row is day 10 and a highlighted frame covers days 4 to 10, seven rows. In South the current row is day 3 and the frame covers only days 1 to 3, three rows." src="../assets/notes/k-sql-window-1-en.png"><figcaption>Figure 1. The same frame definition gives seven rows in the middle of a partition but only three at its start, and it never crosses into another partition.</figcaption></figure>
+<p>Figure 1 already shows the two facts that cause most window bugs. The frame stops at the partition boundary, and near the start of a partition it is shorter than you asked for.</p>
+<h2>The formal definitions</h2>
+<p>Number the rows of one partition <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>=</mo><mn>1</mn><mo separator="true">,</mo><mn>2</mn><mo separator="true">,</mo><mo>…</mo></mrow><annotation encoding="application/x-tex">t = 1, 2, \dots</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">2</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner">…</span></span></span></span> in the <code>ORDER BY</code> order, and let <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>y</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">y_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> be the value in row <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi></mrow><annotation encoding="application/x-tex">t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span></span></span></span>. The common window calculations are:</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub><mo>=</mo><msub><mi>y</mi><mi>t</mi></msub><mo>−</mo><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mi>S</mi><mi>t</mi></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>t</mi></munderover><msub><mi>y</mi><mi>j</mi></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mover accent="true"><mi>y</mi><mo>ˉ</mo></mover><mi>t</mi></msub><mo>=</mo><mfrac><mn>1</mn><msub><mi>n</mi><mi>t</mi></msub></mfrac><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>0</mn></mrow><mrow><msub><mi>n</mi><mi>t</mi></msub><mo>−</mo><mn>1</mn></mrow></munderover><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mi>j</mi></mrow></msub><mo separator="true">,</mo><mspace width="1em"/><msub><mi>n</mi><mi>t</mi></msub><mo>=</mo><mi>min</mi><mo>⁡</mo><mo stretchy="false">(</mo><mn>7</mn><mo separator="true">,</mo><mi>t</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">\Delta_t = y_t - y_{t-1}, \qquad S_t = \sum_{j=1}^{t} y_j, \qquad \bar{y}_t = \frac{1}{n_t} \sum_{j=0}^{n_t - 1} y_{t-j}, \quad n_t = \min(7, t)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord">Δ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8917em;vertical-align:-0.2083em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.1943em;vertical-align:-1.4138em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.7806em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4138em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.5678em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">y</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">ˉ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.1944em;"><span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.226em;vertical-align:-1.4138em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.836em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.8122em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">=</span><span class="mord mtight">0</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3111em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathnormal mtight">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2963em;"><span style="top:-2.357em;margin-left:0em;margin-right:0.0714em;"><span class="pstrut" style="height:2.5em;"></span><span class="katex-sizing reset-size3 size1 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.143em;"><span></span></span></span></span></span></span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4138em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop">min</span><span class="mopen">(</span><span class="mord">7</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">t</span><span class="mclose">)</span></span></span></span></span></div>
+<p>Here <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">\Delta_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord">Δ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> is the day-over-day change (<code>y - LAG(y)</code>), undefined for <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">t = 1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>; <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">S_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> is the running total (<code>SUM</code> over <code>ROWS UNBOUNDED PRECEDING</code>); <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover accent="true"><mi>y</mi><mo>ˉ</mo></mover><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">\bar{y}_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7622em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.5678em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">y</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">ˉ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.1944em;"><span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> is the 7-row moving average (<code>AVG</code> over <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code>), and <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>n</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">n_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> is the number of rows actually in the frame. The relative change is <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>−</mo><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mi mathvariant="normal">/</mi><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">(y_t - y_{t-1}) / y_{t-1}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">/</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span></span></span></span>, which needs a guard such as <code>NULLIF(LAG(y) OVER w, 0)</code> when yesterday can be zero.</p>
+<p>For rankings with <code>ORDER BY v DESC</code>, let <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>v</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">v_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> be the value of row <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi></mrow><annotation encoding="application/x-tex">i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6595em;"></span><span class="mord mathnormal">i</span></span></span></span>:</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mtext>RANK</mtext><mi>i</mi></msub><mo>=</mo><mn>1</mn><mo>+</mo><mi mathvariant="normal">#</mi><mo stretchy="false">{</mo><mtext> </mtext><mi>k</mi><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mtext> </mtext><mo stretchy="false">}</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mtext>DENSE_RANK</mtext><mi>i</mi></msub><mo>=</mo><mn>1</mn><mo>+</mo><mi mathvariant="normal">#</mi><mo stretchy="false">{</mo><mtext> </mtext><msub><mi>v</mi><mi>k</mi></msub><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mtext> </mtext><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">\text{RANK}_i = 1 + \#\{\, k : v_k &gt; v_i \,\}, \qquad \text{DENSE\_RANK}_i = 1 + \#\{\, v_k : v_k &gt; v_i \,\}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord text"><span class="mord">RANK</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">#</span><span class="mopen">{</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.1097em;vertical-align:-0.3597em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mclose">}</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord text"><span class="mord">DENSE_RANK</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.102em;"><span style="top:-2.3403em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.3597em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">#</span><span class="mopen">{</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mclose">}</span></span></span></span></span></div>
+<p>where <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">#</mi></mrow><annotation encoding="application/x-tex">\#</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord">#</span></span></span></span> counts the elements of a set, and the set <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">{</mo><msub><mi>v</mi><mi>k</mi></msub><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">\{ v_k : v_k &gt; v_i \}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">{</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">}</span></span></span></span> holds each distinct larger value once. So <code>RANK</code> counts the rows ahead of you, <code>DENSE_RANK</code> counts the distinct values ahead of you. <code>ROW_NUMBER</code> simply numbers the rows 1, 2, 3, ... and breaks ties in whatever order the engine meets them.</p>
+<h2>A worked example: day-over-day change and a 7-day mean</h2>
+<p>The table <code>daily</code> has 56 rows: two simulated states, North and South, over 28 days from 01/07/2021. South grows by 4% a day; both have a weekly reporting pattern, with a Monday backlog and quiet weekends (fixed seed, simulated data).</p>
+<pre><code class="language-sql">SELECT day, cases,
+       cases - LAG(cases) OVER (PARTITION BY state ORDER BY day)    AS dod_change,
+       AVG(cases) OVER (PARTITION BY state ORDER BY day
+                        ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)   AS avg_7d,
+       COUNT(*)   OVER (PARTITION BY state ORDER BY day
+                        ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)   AS rows_in_frame
+FROM daily
+WHERE state = 'South'
+ORDER BY day
+LIMIT 8
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>dod_change</th>
+<th>avg_7d</th>
+<th>rows_in_frame</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2021-07-01</td>
+<td>242</td>
+<td>NULL</td>
+<td>242.0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>2021-07-02</td>
+<td>215</td>
+<td>-27</td>
+<td>228.5</td>
+<td>2</td>
+</tr>
+<tr>
+<td>2021-07-03</td>
+<td>145</td>
+<td>-70</td>
+<td>200.7</td>
+<td>3</td>
+</tr>
+<tr>
+<td>2021-07-04</td>
+<td>99</td>
+<td>-46</td>
+<td>175.2</td>
+<td>4</td>
+</tr>
+<tr>
+<td>2021-07-05</td>
+<td>308</td>
+<td>209</td>
+<td>201.8</td>
+<td>5</td>
+</tr>
+<tr>
+<td>2021-07-06</td>
+<td>246</td>
+<td>-62</td>
+<td>209.2</td>
+<td>6</td>
+</tr>
+<tr>
+<td>2021-07-07</td>
+<td>275</td>
+<td>29</td>
+<td>218.6</td>
+<td>7</td>
+</tr>
+<tr>
+<td>2021-07-08</td>
+<td>266</td>
+<td>-9</td>
+<td>222.0</td>
+<td>7</td>
+</tr>
+</tbody>
+</table></div>
+<p>Check the arithmetic by hand. On 07/07 the frame holds the first seven days, 242 + 215 + 145 + 99 + 308 + 246 + 275 = 1,530, and 1,530 / 7 = 218.6. On 08/07 the frame slides: 242 drops out, 266 comes in, and the mean of days 2 to 8 is 222.0. The first six rows are the trap. Their "7-day average" is an average of 1 to 6 days, and the value on 01/07 is just that day's count. The <code>rows_in_frame</code> column makes this visible; without it, nobody reading the output would know.</p>
+<p>Note also the day-over-day column: +209 on Monday 05/07 and −70 on Saturday 03/07. Most of that is the reporting calendar, not the epidemic. Over the 28 days, South averaged 472.2 cases on Mondays and 181.2 on Sundays. When the data has a weekly cycle, <code>cases - LAG(cases, 7) OVER w</code>, the change from the same weekday last week, is the more honest comparison.</p>
+<h2>Ranking: ROW_NUMBER, RANK and DENSE_RANK</h2>
+<p>The three functions differ only when there are ties.</p>
+<pre><code class="language-sql">SELECT rep, deals,
+       ROW_NUMBER() OVER (ORDER BY deals DESC) AS row_number,
+       RANK()       OVER (ORDER BY deals DESC) AS rank,
+       DENSE_RANK() OVER (ORDER BY deals DESC) AS dense_rank
+FROM (VALUES ('An', 12), ('Binh', 9), ('Chi', 12), ('Dung', 7), ('Giang', 9)) AS t(rep, deals)
+ORDER BY deals DESC, rep
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>rep</th>
+<th>deals</th>
+<th>row_number</th>
+<th>rank</th>
+<th>dense_rank</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An</td>
+<td>12</td>
+<td>1</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Chi</td>
+<td>12</td>
+<td>2</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Binh</td>
+<td>9</td>
+<td>3</td>
+<td>3</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Giang</td>
+<td>9</td>
+<td>4</td>
+<td>3</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Dung</td>
+<td>7</td>
+<td>5</td>
+<td>5</td>
+<td>3</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>RANK</code> leaves a gap after a tie (1, 1, 3), like a sports table. <code>DENSE_RANK</code> does not (1, 1, 2). <code>ROW_NUMBER</code> always gives distinct numbers, so An and Chi get 1 and 2, but the order between them is not defined by the query: a different engine, or the same engine on another day, may swap them. Use <code>ROW_NUMBER</code> when you need exactly one row per position, and then add a tie-breaker column to the <code>ORDER BY</code> so the result is reproducible.</p>
+<h2>Running totals and the default frame</h2>
+<p>If you write <code>ORDER BY</code> inside <code>OVER</code> and no frame, SQL uses <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. <code>RANGE</code> treats rows with the same <code>ORDER BY</code> value as peers and includes all of them. With ties, that is not a row-by-row running total.</p>
+<pre><code class="language-sql">SELECT order_id, day, amount,
+       SUM(amount) OVER (ORDER BY day)                    AS default_frame,
+       SUM(amount) OVER (ORDER BY day, order_id
+                         ROWS UNBOUNDED PRECEDING)        AS rows_frame
+FROM (VALUES (1, DATE '2024-03-01', 50), (2, DATE '2024-03-02', 20),
+             (3, DATE '2024-03-02', 30), (4, DATE '2024-03-03', 10)) AS t(order_id, day, amount)
+ORDER BY day, order_id
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>order_id</th>
+<th>day</th>
+<th>amount</th>
+<th>default_frame</th>
+<th>rows_frame</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>2024-03-01</td>
+<td>50</td>
+<td>50.0</td>
+<td>50.0</td>
+</tr>
+<tr>
+<td>2</td>
+<td>2024-03-02</td>
+<td>20</td>
+<td>100.0</td>
+<td>70.0</td>
+</tr>
+<tr>
+<td>3</td>
+<td>2024-03-02</td>
+<td>30</td>
+<td>100.0</td>
+<td>100.0</td>
+</tr>
+<tr>
+<td>4</td>
+<td>2024-03-03</td>
+<td>10</td>
+<td>110.0</td>
+<td>110.0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Orders 2 and 3 fall on the same day, so with the default frame both rows already include each other: order 2 shows 100, not 70. Neither answer is wrong in itself. "Total up to the end of this day" is the default frame; "total up to this order" needs <code>ROWS</code> and a unique ordering. The bug is not choosing. The same default explains why <code>LAST_VALUE(x) OVER (ORDER BY day)</code> returns the current row's value (or its last peer's) instead of the partition's last value: the frame ends at the current row.</p>
+<h2>ROWS counts rows, RANGE counts values</h2>
+<p>The frame for a moving average can be stated in rows or in units of the <code>ORDER BY</code> column. They agree only when there is exactly one row per day. Here 03/03 is missing:</p>
+<pre><code class="language-sql">SELECT day, cases,
+       SUM(cases) OVER (ORDER BY day ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)              AS rows_3,
+       SUM(cases) OVER (ORDER BY day RANGE BETWEEN INTERVAL 2 DAYS PRECEDING AND CURRENT ROW) AS range_3d
+FROM (VALUES (DATE '2024-03-01', 10), (DATE '2024-03-02', 20),
+             (DATE '2024-03-04', 40), (DATE '2024-03-05', 50)) AS t(day, cases)
+ORDER BY day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>rows_3</th>
+<th>range_3d</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2024-03-01</td>
+<td>10</td>
+<td>10.0</td>
+<td>10.0</td>
+</tr>
+<tr>
+<td>2024-03-02</td>
+<td>20</td>
+<td>30.0</td>
+<td>30.0</td>
+</tr>
+<tr>
+<td>2024-03-04</td>
+<td>40</td>
+<td>70.0</td>
+<td>60.0</td>
+</tr>
+<tr>
+<td>2024-03-05</td>
+<td>50</td>
+<td>110.0</td>
+<td>90.0</td>
+</tr>
+</tbody>
+</table></div>
+<p>On 04/03 the "last 3 rows" reach back to 01/03, four calendar days. The <code>RANGE</code> frame covers 02/03 to 04/03 as intended. So a <code>ROWS</code> window is a time window only if the calendar is complete. Either fill missing dates first (join to a date table and keep the gaps as NULL or 0, whichever is true for your data) or use <code>RANGE</code> with an interval. Not every database supports interval offsets in <code>RANGE</code>, so check before relying on it.</p>
+<h2>Top-N per group with QUALIFY</h2>
+<p><code>QUALIFY</code> filters on a window function the way <code>HAVING</code> filters on an aggregate. The two biggest days for each state:</p>
+<pre><code class="language-sql">SELECT state, day, cases
+FROM daily
+QUALIFY ROW_NUMBER() OVER (PARTITION BY state ORDER BY cases DESC, day) &lt;= 2
+ORDER BY state, cases DESC
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>state</th>
+<th>day</th>
+<th>cases</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>North</td>
+<td>2021-07-26</td>
+<td>202</td>
+</tr>
+<tr>
+<td>North</td>
+<td>2021-07-12</td>
+<td>195</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-26</td>
+<td>695</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-27</td>
+<td>572</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each state's top day is Monday 26/07, the backlog again. <code>day</code> in the <code>ORDER BY</code> is the tie-breaker. If you want every row tied for second place, use <code>RANK() &lt;= 2</code> instead and accept that a group may return more than two rows. <code>QUALIFY</code> exists in DuckDB, Snowflake and BigQuery but not in PostgreSQL or MySQL; there, compute the row number in a CTE and filter in the outer query.</p>
+<h2>Gaps and islands</h2>
+<p>An "island" is a run of consecutive values; a "gap" is a break between runs. Typical questions: the longest streak of days above a threshold, or the periods when a sensor was reporting. The trick is that for consecutive days, the date minus its row number is constant, and it changes at every gap.</p>
+<pre><code class="language-sql">WITH d AS (
+    SELECT day, day - CAST(ROW_NUMBER() OVER (ORDER BY day) AS INTEGER) AS grp
+    FROM (VALUES (DATE '2024-03-01'), (DATE '2024-03-02'), (DATE '2024-03-03'),
+                 (DATE '2024-03-06'), (DATE '2024-03-07'), (DATE '2024-03-10')) AS t(day)
+)
+SELECT MIN(day) AS first_day, MAX(day) AS last_day, COUNT(*) AS n_days
+FROM d
+GROUP BY grp
+ORDER BY first_day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>first_day</th>
+<th>last_day</th>
+<th>n_days</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2024-03-01</td>
+<td>2024-03-03</td>
+<td>3</td>
+</tr>
+<tr>
+<td>2024-03-06</td>
+<td>2024-03-07</td>
+<td>2</td>
+</tr>
+<tr>
+<td>2024-03-10</td>
+<td>2024-03-10</td>
+<td>1</td>
+</tr>
+</tbody>
+</table></div>
+<p>01/03 minus 1, 02/03 minus 2 and 03/03 minus 3 all give 29/02, so they share a group; 06/03 minus 4 gives 02/03, a new group. Applied to the simulated data with <code>WHERE state = 'South' AND cases &gt; 300</code>, the longest streaks were 12/07 to 16/07 and 19/07 to 23/07, five days each, both broken by a weekend. That is a useful warning: a streak in reported data may just measure the reporting week.</p>
+<h2>Deduplication with QUALIFY</h2>
+<p>Feeds often deliver the same day twice: a correction, or the same file loaded twice. Keeping the latest version per key is one line:</p>
+<pre><code class="language-sql">SELECT state, day, cases, loaded_at
+FROM raw_feed
+QUALIFY ROW_NUMBER() OVER (PARTITION BY state, day ORDER BY loaded_at DESC) = 1
+ORDER BY state, day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>state</th>
+<th>day</th>
+<th>cases</th>
+<th>loaded_at</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>North</td>
+<td>2021-07-05</td>
+<td>236</td>
+<td>2021-07-08 08:00</td>
+</tr>
+<tr>
+<td>North</td>
+<td>2021-07-06</td>
+<td>140</td>
+<td>2021-07-07 08:00</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-05</td>
+<td>330</td>
+<td>2021-07-06 08:00</td>
+</tr>
+</tbody>
+</table></div>
+<p>The raw feed had five rows: North 05/07 twice (210, later corrected to 236) and South 05/07 twice with identical values and timestamps. For the South pair <code>ROW_NUMBER</code> picks one arbitrarily, which is fine only because the two rows are identical. If they could differ while sharing a timestamp, add another tie-breaker, or treat it as a data-quality failure instead of hiding it.</p>
+<h2>WHERE runs before the window, so use a CTE</h2>
+<p>SQL evaluates a query roughly in this order: <code>FROM</code>, <code>WHERE</code>, <code>GROUP BY</code>, <code>HAVING</code>, window functions, <code>QUALIFY</code>, <code>SELECT</code>, <code>ORDER BY</code>, <code>LIMIT</code>. Two consequences. You cannot put a window function in <code>WHERE</code>. And a <code>WHERE</code> filter removes rows before the window sees them:</p>
+<pre><code class="language-sql">WITH w AS (
+    SELECT state, day, cases,
+           cases - LAG(cases) OVER (PARTITION BY state ORDER BY day) AS dod_change,
+           AVG(cases) OVER (PARTITION BY state ORDER BY day
+                            ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS avg_7d
+    FROM daily
+)
+SELECT day, cases, dod_change, avg_7d
+FROM w
+WHERE state = 'South' AND day &gt;= DATE '2021-07-15'
+ORDER BY day
+LIMIT 2
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>dod_change</th>
+<th>avg_7d</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2021-07-15</td>
+<td>351</td>
+<td>-6</td>
+<td>277.6</td>
+</tr>
+<tr>
+<td>2021-07-16</td>
+<td>352</td>
+<td>1</td>
+<td>289.4</td>
+</tr>
+</tbody>
+</table></div>
+<p>Written the short way, with the date filter in the same <code>WHERE</code> as the window functions, the first row comes back with <code>dod_change</code> NULL and <code>avg_7d</code> 351.0, because 14/07 and the six days before it were filtered out before the window was computed. The CTE computes on the full history and filters afterwards. CTEs also make long window queries readable: one step per <code>WITH</code> block, each with a name that says what it holds.</p>
+<h2>Checking SQL against pandas</h2>
+<p>When I port a calculation from a notebook to SQL, or back, I compare the two on the same data. This snippet builds the simulated table and checks a 7-day mean that, like pandas' <code>rolling(7, min_periods=4)</code>, returns NULL until the frame holds at least 4 values:</p>
+<pre><code class="language-python">import duckdb, numpy as np, pandas as pd
+
+rng = np.random.default_rng(7)
+days = pd.date_range(&quot;2021-07-01&quot;, periods=28, freq=&quot;D&quot;)
+weekday = np.array([1.3, 1.0, 1.0, 1.0, 1.0, 0.6, 0.5])[days.dayofweek]  # Mon backlog, quiet weekend
+level = {&quot;North&quot;: np.full(28, 150.0), &quot;South&quot;: 200 * 1.04 ** np.arange(28)}
+df = pd.concat([pd.DataFrame({&quot;state&quot;: s, &quot;day&quot;: days, &quot;cases&quot;: rng.poisson(lv * weekday)})
+                for s, lv in level.items()])
+con = duckdb.connect()
+con.register(&quot;df&quot;, df)                            # a pandas DataFrame queried as a table
+con.execute(&quot;CREATE TABLE daily AS SELECT state, CAST(day AS DATE) AS day, cases FROM df&quot;)
+sql = &quot;&quot;&quot;SELECT state, day, cases,
+       CASE WHEN COUNT(cases) OVER w &gt;= 4 THEN AVG(cases) OVER w END AS avg_7d
+FROM daily
+WINDOW w AS (PARTITION BY state ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)
+ORDER BY state, day&quot;&quot;&quot;
+out = con.sql(sql).df()
+pd_avg = df.groupby(&quot;state&quot;)[&quot;cases&quot;].transform(lambda s: s.rolling(7, min_periods=4).mean())
+print(np.allclose(out[&quot;avg_7d&quot;], pd_avg.to_numpy(), equal_nan=True))   # True
+</code></pre>
+<p>It prints <code>True</code>. The <code>WINDOW w AS (...)</code> clause names a window once so several functions can reuse it. <code>COUNT(cases)</code> counts non-null values, which is what <code>min_periods</code> counts too.</p>
+<figure><img loading="lazy" alt="Bar chart of simulated daily cases in the South state from 01/07 to 28/07, with weekday bars in light blue and weekend bars in orange, and a 7-day mean line that rises smoothly from about 220 to 482; the line is dotted for 04/07 to 06/07 when the frame holds only 4 to 6 rows." src="../assets/notes/k-sql-window-2-en.png"><figcaption>Figure 2. The daily counts swing with the reporting week; the 7-day mean removes the weekly cycle and leaves the trend. The dotted start is an average of fewer than 7 days.</figcaption></figure>
+<h2>Where I used this</h2>
+<p>In my COVID-19 forecasting project the forecast target is the 7-day mean of hospital patients per 100,000 residents. The pipeline computes it per state with <code>rolling(7, min_periods=4)</code> in pandas, and the SQL view of national daily totals computes its 7-day means the same way, with <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code> and a <code>COUNT(...) &gt;= 4</code> condition. A 7-row window is a 7-day window only if no day is missing. The forecasting code relies on one of the blocking data-quality checks for that: every state must have a complete 914-day calendar, so that 7 rows back is 7 days back.</p>
+<h2>Common mistakes</h2>
+<ul>
+<li><strong>Relying on the default frame.</strong> <code>ORDER BY</code> without a frame means <code>RANGE ... CURRENT ROW</code>, which includes all ties. Write the frame out every time you write <code>SUM</code>, <code>AVG</code>, <code>FIRST_VALUE</code> or <code>LAST_VALUE</code> over an ordered window.</li>
+<li><strong>Ties in ROW_NUMBER.</strong> Without a unique ordering, the row kept by "top 1" or by deduplication can change between runs. Add a tie-breaker.</li>
+<li><strong>Short frames at the start.</strong> The first rows of each partition average fewer values. Return the row count, require a minimum, or drop the warm-up period.</li>
+<li><strong>Missing dates.</strong> <code>LAG(x)</code> is "the previous row", not "yesterday", and <code>ROWS 6 PRECEDING</code> is not "the last week" if days are missing. Complete the calendar or use <code>RANGE</code> with an interval.</li>
+<li><strong>Filtering in the same query.</strong> <code>WHERE</code> runs before the window. Compute in a CTE, filter outside.</li>
+<li><strong>Forgetting PARTITION BY.</strong> Without it, <code>LAG</code> and moving averages run across state boundaries, and a state's first day borrows another state's numbers.</li>
+</ul>
+<h2>When not to use them</h2>
+<p>Window functions need a sort per partition, so on very large tables with many different windows the cost adds up; one named window reused by several functions helps. They are the wrong tool for genuinely sequential logic in which each row depends on the previous row's <em>result</em> (for example a balance with caps that reset), which needs a recursive CTE or procedural code. And for a one-off exploration of a small file, pandas may be quicker to write. The SQL version pays off when the query runs every day, feeds a dashboard or must give the same answer in every tool that reads the warehouse.</p>
+<h2>Checklist</h2>
+<ol>
+<li>Is the partition right, so that rows never borrow from another group?</li>
+<li>Is the <code>ORDER BY</code> unique? If not, is that intended?</li>
+<li>Is the frame written out, in <code>ROWS</code> or <code>RANGE</code>, and is the choice deliberate?</li>
+<li>Is the calendar complete, or are missing dates handled?</li>
+<li>What do the first rows of each partition show, and is that acceptable?</li>
+<li>Are filters applied after the window, in an outer query?</li>
+<li>Has the result been checked against an independent calculation on the same data?</li>
+</ol>
+    </div>
+    <nav class="art-foot" aria-label="More notes">
+      <a href="../index.html#writing"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="k-data-modeling.html"><span>Next note</span><b>Data modelling for analytics: grain, facts, dimensions and the star schema</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Kỹ thuật dữ liệu</p>
+      <h1>Window function cho người làm phân tích: trung bình trượt, xếp hạng và chuỗi liên tiếp trong SQL</h1>
+      <p class="lede">PARTITION BY, ORDER BY và mệnh đề frame quyết định một window function nhìn thấy những dòng nào; bài có ví dụ DuckDB chạy được cho thay đổi so với hôm qua, trung bình 7 ngày, top-N mỗi nhóm, gaps and islands, khử trùng lặp, và những lỗi cho ra con số sai mà không báo gì.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>11 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Giả sử bạn có một bảng mỗi dòng là một bang trong một ngày, kèm số ca mới, và ai đó cần thêm ba cột: thay đổi so với hôm qua, trung bình 7 ngày, và tổng cộng dồn từ đầu tháng. <code>GROUP BY</code> không làm được việc này, vì nó gộp nhiều dòng thành một, trong khi ở đây ngày nào cũng phải giữ dòng của mình. Tự join bảng với "hôm qua" thì làm được cột đầu tiên, nhưng đến cột thứ ba thì không ai đọc nổi. Window function giải quyết đúng bài toán này: nó tính một giá trị từ một tập các dòng liên quan rồi ghi giá trị đó cạnh từng dòng, không bỏ dòng nào.</p>
+<p>Mọi truy vấn trong bài đều chạy trên DuckDB với một bảng nhỏ được mô phỏng, và mọi bảng kết quả là output thật.</p>
+<h2>Ý tưởng: mỗi dòng nhìn qua một cửa sổ</h2>
+<p>Window function được tính một lần cho mỗi dòng. Với dòng đó, nó nhìn vào một tập dòng (cửa sổ), tính toán trên tập này và trả về một giá trị. Ba mệnh đề định nghĩa cửa sổ:</p>
+<ul>
+<li><code>PARTITION BY</code> chia bảng thành các nhóm độc lập. Một dòng không bao giờ thấy dòng của partition khác. Với số ca theo ngày, partition thường là bang hoặc cửa hàng.</li>
+<li><code>ORDER BY</code> sắp xếp các dòng trong từng partition. Nhờ nó mà "dòng trước", "dòng sau" và "7 dòng gần nhất" mới có nghĩa.</li>
+<li><strong>Frame</strong> chọn những dòng nào quanh dòng hiện tại được đưa vào phép tính, ví dụ <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code>.</li>
+</ul>
+<figure><img loading="lazy" alt="Hai hàng, mỗi hàng mười ô đánh số, một cho partition North và một cho partition South, ngăn bởi đường gạch có nhãn PARTITION BY state. Ở North dòng hiện tại là ngày 10 và khung được tô bao ngày 4 đến 10, bảy dòng. Ở South dòng hiện tại là ngày 3 và khung chỉ bao ngày 1 đến 3, ba dòng." src="../assets/notes/k-sql-window-1-vi.png"><figcaption>Hình 1. Cùng một định nghĩa frame cho bảy dòng ở giữa partition nhưng chỉ ba dòng ở đầu partition, và frame không bao giờ vượt sang partition khác.</figcaption></figure>
+<p>Hình 1 đã cho thấy hai điều gây ra phần lớn lỗi khi dùng window. Frame dừng ở ranh giới partition, và ở đầu partition frame ngắn hơn số dòng bạn yêu cầu.</p>
+<h2>Định nghĩa hình thức</h2>
+<p>Đánh số các dòng trong một partition là <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>=</mo><mn>1</mn><mo separator="true">,</mo><mn>2</mn><mo separator="true">,</mo><mo>…</mo></mrow><annotation encoding="application/x-tex">t = 1, 2, \dots</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">2</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner">…</span></span></span></span> theo thứ tự <code>ORDER BY</code>, và gọi <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>y</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">y_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là giá trị ở dòng <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi></mrow><annotation encoding="application/x-tex">t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span></span></span></span>. Các phép tính window thường gặp là:</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub><mo>=</mo><msub><mi>y</mi><mi>t</mi></msub><mo>−</mo><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mi>S</mi><mi>t</mi></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>t</mi></munderover><msub><mi>y</mi><mi>j</mi></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mover accent="true"><mi>y</mi><mo>ˉ</mo></mover><mi>t</mi></msub><mo>=</mo><mfrac><mn>1</mn><msub><mi>n</mi><mi>t</mi></msub></mfrac><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>0</mn></mrow><mrow><msub><mi>n</mi><mi>t</mi></msub><mo>−</mo><mn>1</mn></mrow></munderover><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mi>j</mi></mrow></msub><mo separator="true">,</mo><mspace width="1em"/><msub><mi>n</mi><mi>t</mi></msub><mo>=</mo><mi>min</mi><mo>⁡</mo><mo stretchy="false">(</mo><mn>7</mn><mo separator="true">,</mo><mi>t</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">\Delta_t = y_t - y_{t-1}, \qquad S_t = \sum_{j=1}^{t} y_j, \qquad \bar{y}_t = \frac{1}{n_t} \sum_{j=0}^{n_t - 1} y_{t-j}, \quad n_t = \min(7, t)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord">Δ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8917em;vertical-align:-0.2083em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.1943em;vertical-align:-1.4138em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.7806em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4138em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.5678em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">y</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">ˉ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.1944em;"><span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.226em;vertical-align:-1.4138em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.836em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.8122em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">=</span><span class="mord mtight">0</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3111em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathnormal mtight">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2963em;"><span style="top:-2.357em;margin-left:0em;margin-right:0.0714em;"><span class="pstrut" style="height:2.5em;"></span><span class="katex-sizing reset-size3 size1 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.143em;"><span></span></span></span></span></span></span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4138em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop">min</span><span class="mopen">(</span><span class="mord">7</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">t</span><span class="mclose">)</span></span></span></span></span></div>
+<p>Trong đó <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">\Delta_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord">Δ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là thay đổi so với ngày trước (<code>y - LAG(y)</code>), không xác định khi <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">t = 1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6151em;"></span><span class="mord mathnormal">t</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>; <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">S_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0576em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là tổng cộng dồn (<code>SUM</code> với <code>ROWS UNBOUNDED PRECEDING</code>); <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover accent="true"><mi>y</mi><mo>ˉ</mo></mover><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">\bar{y}_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7622em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord katex-accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.5678em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">y</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.1944em;"><span class="mord">ˉ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.1944em;"><span></span></span></span></span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là trung bình trượt 7 dòng (<code>AVG</code> với <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code>), và <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>n</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">n_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">n</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là số dòng thật sự có trong frame. Thay đổi tương đối là <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>−</mo><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mi mathvariant="normal">/</mi><msub><mi>y</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">(y_t - y_{t-1}) / y_{t-1}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">/</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">y</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span></span></span></span>, cần chặn chia cho 0 bằng cách như <code>NULLIF(LAG(y) OVER w, 0)</code> khi hôm qua có thể bằng 0.</p>
+<p>Với xếp hạng theo <code>ORDER BY v DESC</code>, gọi <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>v</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">v_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> là giá trị của dòng <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi></mrow><annotation encoding="application/x-tex">i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6595em;"></span><span class="mord mathnormal">i</span></span></span></span>:</p>
+<div class="math"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mtext>RANK</mtext><mi>i</mi></msub><mo>=</mo><mn>1</mn><mo>+</mo><mi mathvariant="normal">#</mi><mo stretchy="false">{</mo><mtext> </mtext><mi>k</mi><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mtext> </mtext><mo stretchy="false">}</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mtext>DENSE_RANK</mtext><mi>i</mi></msub><mo>=</mo><mn>1</mn><mo>+</mo><mi mathvariant="normal">#</mi><mo stretchy="false">{</mo><mtext> </mtext><msub><mi>v</mi><mi>k</mi></msub><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mtext> </mtext><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">\text{RANK}_i = 1 + \#\{\, k : v_k &gt; v_i \,\}, \qquad \text{DENSE\_RANK}_i = 1 + \#\{\, v_k : v_k &gt; v_i \,\}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord text"><span class="mord">RANK</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">#</span><span class="mopen">{</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1.1097em;vertical-align:-0.3597em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mclose">}</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord text"><span class="mord">DENSE_RANK</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.102em;"><span style="top:-2.3403em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.3597em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">#</span><span class="mopen">{</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mclose">}</span></span></span></span></span></div>
+<p>Trong đó <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">#</mi></mrow><annotation encoding="application/x-tex">\#</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord">#</span></span></span></span> là số phần tử của một tập, và tập <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">{</mo><msub><mi>v</mi><mi>k</mi></msub><mo>:</mo><msub><mi>v</mi><mi>k</mi></msub><mo>&gt;</mo><msub><mi>v</mi><mi>i</mi></msub><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">\{ v_k : v_k &gt; v_i \}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">{</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6891em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">}</span></span></span></span> chứa mỗi giá trị lớn hơn đúng một lần. Nghĩa là <code>RANK</code> đếm số dòng đứng trên bạn, còn <code>DENSE_RANK</code> đếm số <em>giá trị khác nhau</em> đứng trên bạn. <code>ROW_NUMBER</code> chỉ đơn giản đánh số 1, 2, 3, ... và phá thế hòa theo thứ tự nào engine gặp trước.</p>
+<h2>Ví dụ cụ thể: thay đổi so với hôm qua và trung bình 7 ngày</h2>
+<p>Bảng <code>daily</code> có 56 dòng: hai bang mô phỏng, North và South, trong 28 ngày từ 01/07/2021. South tăng 4% mỗi ngày; cả hai có nhịp báo cáo theo tuần, thứ Hai dồn số tồn đọng và cuối tuần báo ít (dữ liệu mô phỏng, seed cố định).</p>
+<pre><code class="language-sql">SELECT day, cases,
+       cases - LAG(cases) OVER (PARTITION BY state ORDER BY day)    AS dod_change,
+       AVG(cases) OVER (PARTITION BY state ORDER BY day
+                        ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)   AS avg_7d,
+       COUNT(*)   OVER (PARTITION BY state ORDER BY day
+                        ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)   AS rows_in_frame
+FROM daily
+WHERE state = 'South'
+ORDER BY day
+LIMIT 8
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>dod_change</th>
+<th>avg_7d</th>
+<th>rows_in_frame</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2021-07-01</td>
+<td>242</td>
+<td>NULL</td>
+<td>242,0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>2021-07-02</td>
+<td>215</td>
+<td>-27</td>
+<td>228,5</td>
+<td>2</td>
+</tr>
+<tr>
+<td>2021-07-03</td>
+<td>145</td>
+<td>-70</td>
+<td>200,7</td>
+<td>3</td>
+</tr>
+<tr>
+<td>2021-07-04</td>
+<td>99</td>
+<td>-46</td>
+<td>175,2</td>
+<td>4</td>
+</tr>
+<tr>
+<td>2021-07-05</td>
+<td>308</td>
+<td>209</td>
+<td>201,8</td>
+<td>5</td>
+</tr>
+<tr>
+<td>2021-07-06</td>
+<td>246</td>
+<td>-62</td>
+<td>209,2</td>
+<td>6</td>
+</tr>
+<tr>
+<td>2021-07-07</td>
+<td>275</td>
+<td>29</td>
+<td>218,6</td>
+<td>7</td>
+</tr>
+<tr>
+<td>2021-07-08</td>
+<td>266</td>
+<td>-9</td>
+<td>222,0</td>
+<td>7</td>
+</tr>
+</tbody>
+</table></div>
+<p>Tính tay để kiểm tra. Ngày 07/07 frame chứa bảy ngày đầu, 242 + 215 + 145 + 99 + 308 + 246 + 275 = 1.530, và 1.530 / 7 = 218,6. Ngày 08/07 frame trượt đi: 242 rơi ra, 266 vào, trung bình của ngày 2 đến ngày 8 là 222,0. Cái bẫy nằm ở sáu dòng đầu. "Trung bình 7 ngày" của chúng thật ra là trung bình của 1 đến 6 ngày, và giá trị ngày 01/07 chỉ là số ca của chính ngày đó. Cột <code>rows_in_frame</code> làm điều này hiện ra; không có nó, người đọc kết quả sẽ không biết.</p>
+<p>Để ý thêm cột thay đổi so với hôm qua: +209 vào thứ Hai 05/07 và −70 vào thứ Bảy 03/07. Phần lớn chênh lệch đó đến từ lịch báo cáo, không phải từ dịch bệnh. Trong 28 ngày, South trung bình 472,2 ca vào thứ Hai và 181,2 ca vào Chủ nhật. Khi dữ liệu có chu kỳ tuần, <code>cases - LAG(cases, 7) OVER w</code>, tức thay đổi so với cùng thứ tuần trước, là phép so sánh trung thực hơn.</p>
+<h2>Xếp hạng: ROW_NUMBER, RANK và DENSE_RANK</h2>
+<p>Ba hàm này chỉ khác nhau khi có giá trị bằng nhau.</p>
+<pre><code class="language-sql">SELECT rep, deals,
+       ROW_NUMBER() OVER (ORDER BY deals DESC) AS row_number,
+       RANK()       OVER (ORDER BY deals DESC) AS rank,
+       DENSE_RANK() OVER (ORDER BY deals DESC) AS dense_rank
+FROM (VALUES ('An', 12), ('Binh', 9), ('Chi', 12), ('Dung', 7), ('Giang', 9)) AS t(rep, deals)
+ORDER BY deals DESC, rep
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>rep</th>
+<th>deals</th>
+<th>row_number</th>
+<th>rank</th>
+<th>dense_rank</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An</td>
+<td>12</td>
+<td>1</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Chi</td>
+<td>12</td>
+<td>2</td>
+<td>1</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Binh</td>
+<td>9</td>
+<td>3</td>
+<td>3</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Giang</td>
+<td>9</td>
+<td>4</td>
+<td>3</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Dung</td>
+<td>7</td>
+<td>5</td>
+<td>5</td>
+<td>3</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>RANK</code> chừa khoảng trống sau một nhóm đồng hạng (1, 1, 3), giống bảng xếp hạng thể thao. <code>DENSE_RANK</code> thì không (1, 1, 2). <code>ROW_NUMBER</code> luôn cho các số khác nhau, nên An và Chi được 1 và 2, nhưng thứ tự giữa hai người không do truy vấn quyết định: engine khác, hoặc cùng engine vào hôm khác, có thể đảo lại. Dùng <code>ROW_NUMBER</code> khi bạn cần đúng một dòng cho mỗi vị trí, và khi đó thêm một cột phá hòa vào <code>ORDER BY</code> để kết quả lặp lại được.</p>
+<h2>Tổng cộng dồn và frame mặc định</h2>
+<p>Nếu bạn viết <code>ORDER BY</code> trong <code>OVER</code> mà không viết frame, SQL dùng <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. <code>RANGE</code> coi các dòng có cùng giá trị <code>ORDER BY</code> là đồng hạng (peer) và lấy tất cả. Khi có giá trị trùng, đó không còn là tổng cộng dồn theo từng dòng.</p>
+<pre><code class="language-sql">SELECT order_id, day, amount,
+       SUM(amount) OVER (ORDER BY day)                    AS default_frame,
+       SUM(amount) OVER (ORDER BY day, order_id
+                         ROWS UNBOUNDED PRECEDING)        AS rows_frame
+FROM (VALUES (1, DATE '2024-03-01', 50), (2, DATE '2024-03-02', 20),
+             (3, DATE '2024-03-02', 30), (4, DATE '2024-03-03', 10)) AS t(order_id, day, amount)
+ORDER BY day, order_id
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>order_id</th>
+<th>day</th>
+<th>amount</th>
+<th>default_frame</th>
+<th>rows_frame</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>2024-03-01</td>
+<td>50</td>
+<td>50,0</td>
+<td>50,0</td>
+</tr>
+<tr>
+<td>2</td>
+<td>2024-03-02</td>
+<td>20</td>
+<td>100,0</td>
+<td>70,0</td>
+</tr>
+<tr>
+<td>3</td>
+<td>2024-03-02</td>
+<td>30</td>
+<td>100,0</td>
+<td>100,0</td>
+</tr>
+<tr>
+<td>4</td>
+<td>2024-03-03</td>
+<td>10</td>
+<td>110,0</td>
+<td>110,0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Đơn 2 và đơn 3 cùng ngày, nên với frame mặc định mỗi dòng đã tính luôn dòng kia: đơn 2 hiện 100, không phải 70. Bản thân không đáp án nào sai. "Tổng đến hết ngày này" là frame mặc định; "tổng đến đơn này" cần <code>ROWS</code> và một thứ tự duy nhất. Lỗi nằm ở chỗ không chọn. Cũng vì frame mặc định này mà <code>LAST_VALUE(x) OVER (ORDER BY day)</code> trả về giá trị của dòng hiện tại (hoặc của peer cuối cùng) thay vì giá trị cuối của partition: frame kết thúc ở dòng hiện tại.</p>
+<h2>ROWS đếm dòng, RANGE đếm giá trị</h2>
+<p>Frame của trung bình trượt có thể tính theo số dòng hoặc theo đơn vị của cột <code>ORDER BY</code>. Hai cách chỉ trùng nhau khi mỗi ngày có đúng một dòng. Ở đây thiếu ngày 03/03:</p>
+<pre><code class="language-sql">SELECT day, cases,
+       SUM(cases) OVER (ORDER BY day ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)              AS rows_3,
+       SUM(cases) OVER (ORDER BY day RANGE BETWEEN INTERVAL 2 DAYS PRECEDING AND CURRENT ROW) AS range_3d
+FROM (VALUES (DATE '2024-03-01', 10), (DATE '2024-03-02', 20),
+             (DATE '2024-03-04', 40), (DATE '2024-03-05', 50)) AS t(day, cases)
+ORDER BY day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>rows_3</th>
+<th>range_3d</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2024-03-01</td>
+<td>10</td>
+<td>10,0</td>
+<td>10,0</td>
+</tr>
+<tr>
+<td>2024-03-02</td>
+<td>20</td>
+<td>30,0</td>
+<td>30,0</td>
+</tr>
+<tr>
+<td>2024-03-04</td>
+<td>40</td>
+<td>70,0</td>
+<td>60,0</td>
+</tr>
+<tr>
+<td>2024-03-05</td>
+<td>50</td>
+<td>110,0</td>
+<td>90,0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Ngày 04/03, "3 dòng gần nhất" lùi về tận 01/03, tức bốn ngày lịch. Frame <code>RANGE</code> bao 02/03 đến 04/03 đúng như ý. Vậy cửa sổ <code>ROWS</code> chỉ là cửa sổ thời gian khi lịch đầy đủ. Hoặc là điền các ngày thiếu trước (join với một bảng ngày và để ngày trống là NULL hay 0, tùy cái nào đúng với dữ liệu của bạn), hoặc dùng <code>RANGE</code> với khoảng thời gian. Không phải cơ sở dữ liệu nào cũng hỗ trợ offset dạng khoảng thời gian trong <code>RANGE</code>, nên hãy kiểm tra trước khi dựa vào nó.</p>
+<h2>Top-N mỗi nhóm với QUALIFY</h2>
+<p><code>QUALIFY</code> lọc theo window function giống như <code>HAVING</code> lọc theo hàm tổng hợp. Hai ngày nhiều ca nhất của mỗi bang:</p>
+<pre><code class="language-sql">SELECT state, day, cases
+FROM daily
+QUALIFY ROW_NUMBER() OVER (PARTITION BY state ORDER BY cases DESC, day) &lt;= 2
+ORDER BY state, cases DESC
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>state</th>
+<th>day</th>
+<th>cases</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>North</td>
+<td>2021-07-26</td>
+<td>202</td>
+</tr>
+<tr>
+<td>North</td>
+<td>2021-07-12</td>
+<td>195</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-26</td>
+<td>695</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-27</td>
+<td>572</td>
+</tr>
+</tbody>
+</table></div>
+<p>Ngày cao nhất của cả hai bang đều là thứ Hai 26/07, lại là số tồn đọng. <code>day</code> trong <code>ORDER BY</code> là cột phá hòa. Nếu muốn lấy mọi dòng đồng hạng nhì, dùng <code>RANK() &lt;= 2</code> và chấp nhận một nhóm có thể trả về hơn hai dòng. <code>QUALIFY</code> có trong DuckDB, Snowflake và BigQuery nhưng không có trong PostgreSQL hay MySQL; ở đó, tính số thứ tự trong một CTE rồi lọc ở truy vấn bên ngoài.</p>
+<h2>Gaps and islands</h2>
+<p>"Island" (đảo) là một chuỗi giá trị liên tiếp; "gap" (khoảng trống) là chỗ đứt giữa các chuỗi. Câu hỏi điển hình: chuỗi ngày dài nhất vượt một ngưỡng, hay những giai đoạn một cảm biến còn gửi dữ liệu. Mẹo nằm ở chỗ: với các ngày liên tiếp, ngày trừ đi số thứ tự của nó là một hằng số, và hằng số này đổi ở mỗi khoảng trống.</p>
+<pre><code class="language-sql">WITH d AS (
+    SELECT day, day - CAST(ROW_NUMBER() OVER (ORDER BY day) AS INTEGER) AS grp
+    FROM (VALUES (DATE '2024-03-01'), (DATE '2024-03-02'), (DATE '2024-03-03'),
+                 (DATE '2024-03-06'), (DATE '2024-03-07'), (DATE '2024-03-10')) AS t(day)
+)
+SELECT MIN(day) AS first_day, MAX(day) AS last_day, COUNT(*) AS n_days
+FROM d
+GROUP BY grp
+ORDER BY first_day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>first_day</th>
+<th>last_day</th>
+<th>n_days</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2024-03-01</td>
+<td>2024-03-03</td>
+<td>3</td>
+</tr>
+<tr>
+<td>2024-03-06</td>
+<td>2024-03-07</td>
+<td>2</td>
+</tr>
+<tr>
+<td>2024-03-10</td>
+<td>2024-03-10</td>
+<td>1</td>
+</tr>
+</tbody>
+</table></div>
+<p>01/03 trừ 1, 02/03 trừ 2 và 03/03 trừ 3 đều ra 29/02, nên chúng chung một nhóm; 06/03 trừ 4 ra 02/03, một nhóm mới. Áp dụng lên dữ liệu mô phỏng với <code>WHERE state = 'South' AND cases &gt; 300</code>, chuỗi dài nhất là 12/07 đến 16/07 và 19/07 đến 23/07, mỗi chuỗi năm ngày, đều bị cuối tuần cắt ngang. Đây là một lời nhắc hữu ích: chuỗi liên tiếp trong dữ liệu báo cáo có thể chỉ đang đo tuần làm việc của người báo cáo.</p>
+<h2>Khử trùng lặp với QUALIFY</h2>
+<p>Nguồn dữ liệu hay gửi cùng một ngày hai lần: một bản sửa, hoặc cùng một file bị nạp hai lần. Giữ bản mới nhất cho mỗi khóa chỉ cần một dòng:</p>
+<pre><code class="language-sql">SELECT state, day, cases, loaded_at
+FROM raw_feed
+QUALIFY ROW_NUMBER() OVER (PARTITION BY state, day ORDER BY loaded_at DESC) = 1
+ORDER BY state, day
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>state</th>
+<th>day</th>
+<th>cases</th>
+<th>loaded_at</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>North</td>
+<td>2021-07-05</td>
+<td>236</td>
+<td>2021-07-08 08:00</td>
+</tr>
+<tr>
+<td>North</td>
+<td>2021-07-06</td>
+<td>140</td>
+<td>2021-07-07 08:00</td>
+</tr>
+<tr>
+<td>South</td>
+<td>2021-07-05</td>
+<td>330</td>
+<td>2021-07-06 08:00</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bảng thô có năm dòng: North ngày 05/07 hai lần (210, sau đó sửa thành 236) và South ngày 05/07 hai lần với giá trị và thời điểm nạp giống hệt nhau. Với cặp của South, <code>ROW_NUMBER</code> chọn tùy ý một dòng, và điều này chỉ ổn vì hai dòng giống hệt nhau. Nếu chúng có thể khác nhau mà vẫn trùng thời điểm, hãy thêm cột phá hòa khác, hoặc coi đó là lỗi chất lượng dữ liệu thay vì giấu nó đi.</p>
+<h2>WHERE chạy trước window, nên hãy dùng CTE</h2>
+<p>SQL tính một truy vấn đại khái theo thứ tự: <code>FROM</code>, <code>WHERE</code>, <code>GROUP BY</code>, <code>HAVING</code>, window function, <code>QUALIFY</code>, <code>SELECT</code>, <code>ORDER BY</code>, <code>LIMIT</code>. Có hai hệ quả. Bạn không thể đặt window function trong <code>WHERE</code>. Và bộ lọc <code>WHERE</code> loại dòng trước khi window kịp nhìn thấy chúng:</p>
+<pre><code class="language-sql">WITH w AS (
+    SELECT state, day, cases,
+           cases - LAG(cases) OVER (PARTITION BY state ORDER BY day) AS dod_change,
+           AVG(cases) OVER (PARTITION BY state ORDER BY day
+                            ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS avg_7d
+    FROM daily
+)
+SELECT day, cases, dod_change, avg_7d
+FROM w
+WHERE state = 'South' AND day &gt;= DATE '2021-07-15'
+ORDER BY day
+LIMIT 2
+</code></pre>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>day</th>
+<th>cases</th>
+<th>dod_change</th>
+<th>avg_7d</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2021-07-15</td>
+<td>351</td>
+<td>-6</td>
+<td>277,6</td>
+</tr>
+<tr>
+<td>2021-07-16</td>
+<td>352</td>
+<td>1</td>
+<td>289,4</td>
+</tr>
+</tbody>
+</table></div>
+<p>Nếu viết gọn, đặt điều kiện ngày chung <code>WHERE</code> với các window function, dòng đầu tiên trả về <code>dod_change</code> là NULL và <code>avg_7d</code> là 351,0, vì ngày 14/07 và sáu ngày trước đó đã bị lọc bỏ trước khi window được tính. CTE tính trên toàn bộ lịch sử rồi mới lọc. CTE còn giúp các truy vấn window dài dễ đọc: mỗi khối <code>WITH</code> là một bước, có tên nói rõ nó chứa gì.</p>
+<h2>Đối chiếu SQL với pandas</h2>
+<p>Khi chuyển một phép tính từ notebook sang SQL, hoặc ngược lại, mình so hai bản trên cùng dữ liệu. Đoạn code sau dựng bảng mô phỏng và kiểm tra trung bình 7 ngày; giống <code>rolling(7, min_periods=4)</code> của pandas, nó trả NULL cho đến khi frame có ít nhất 4 giá trị:</p>
+<pre><code class="language-python">import duckdb, numpy as np, pandas as pd
+
+rng = np.random.default_rng(7)
+days = pd.date_range(&quot;2021-07-01&quot;, periods=28, freq=&quot;D&quot;)
+weekday = np.array([1.3, 1.0, 1.0, 1.0, 1.0, 0.6, 0.5])[days.dayofweek]  # Mon backlog, quiet weekend
+level = {&quot;North&quot;: np.full(28, 150.0), &quot;South&quot;: 200 * 1.04 ** np.arange(28)}
+df = pd.concat([pd.DataFrame({&quot;state&quot;: s, &quot;day&quot;: days, &quot;cases&quot;: rng.poisson(lv * weekday)})
+                for s, lv in level.items()])
+con = duckdb.connect()
+con.register(&quot;df&quot;, df)                            # a pandas DataFrame queried as a table
+con.execute(&quot;CREATE TABLE daily AS SELECT state, CAST(day AS DATE) AS day, cases FROM df&quot;)
+sql = &quot;&quot;&quot;SELECT state, day, cases,
+       CASE WHEN COUNT(cases) OVER w &gt;= 4 THEN AVG(cases) OVER w END AS avg_7d
+FROM daily
+WINDOW w AS (PARTITION BY state ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)
+ORDER BY state, day&quot;&quot;&quot;
+out = con.sql(sql).df()
+pd_avg = df.groupby(&quot;state&quot;)[&quot;cases&quot;].transform(lambda s: s.rolling(7, min_periods=4).mean())
+print(np.allclose(out[&quot;avg_7d&quot;], pd_avg.to_numpy(), equal_nan=True))   # True
+</code></pre>
+<p>Kết quả in ra là <code>True</code>. Mệnh đề <code>WINDOW w AS (...)</code> đặt tên cho một cửa sổ một lần để nhiều hàm dùng lại. <code>COUNT(cases)</code> đếm các giá trị khác null, cũng chính là thứ <code>min_periods</code> đếm.</p>
+<figure><img loading="lazy" alt="Biểu đồ cột số ca mỗi ngày mô phỏng của bang South từ 01/07 đến 28/07, cột ngày thường màu xanh nhạt, cột cuối tuần màu cam, và đường trung bình 7 ngày tăng đều từ khoảng 220 lên 482; đoạn 04/07 đến 06/07 vẽ nét chấm vì frame chỉ có 4 đến 6 dòng." src="../assets/notes/k-sql-window-2-vi.png"><figcaption>Hình 2. Số ca mỗi ngày dao động theo tuần báo cáo; trung bình 7 ngày loại bỏ chu kỳ tuần và giữ lại xu hướng. Đoạn chấm ở đầu là trung bình của ít hơn 7 ngày.</figcaption></figure>
+<h2>Mình đã dùng ở đâu</h2>
+<p>Trong dự án dự báo COVID-19 của mình, biến mục tiêu là trung bình 7 ngày của số bệnh nhân nằm viện trên 100.000 dân. Pipeline tính nó cho từng bang bằng <code>rolling(7, min_periods=4)</code> trong pandas, và view SQL tổng hợp số liệu toàn quốc theo ngày cũng tính trung bình 7 ngày theo đúng cách đó, với <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code> và điều kiện <code>COUNT(...) &gt;= 4</code>. Cửa sổ 7 dòng chỉ là cửa sổ 7 ngày khi không thiếu ngày nào. Phần code dự báo dựa vào một kiểm tra chặn (blocking) trong cổng chất lượng dữ liệu cho việc đó: bang nào cũng phải có lịch đủ 914 ngày, để lùi 7 dòng đúng là lùi 7 ngày.</p>
+<h2>Các lỗi hay gặp</h2>
+<ul>
+<li><strong>Dựa vào frame mặc định.</strong> <code>ORDER BY</code> không kèm frame nghĩa là <code>RANGE ... CURRENT ROW</code>, tức lấy cả các dòng đồng hạng. Hãy viết rõ frame mỗi lần dùng <code>SUM</code>, <code>AVG</code>, <code>FIRST_VALUE</code> hay <code>LAST_VALUE</code> trên một cửa sổ có thứ tự.</li>
+<li><strong>Đồng hạng trong ROW_NUMBER.</strong> Không có thứ tự duy nhất thì dòng được giữ lại bởi "top 1" hay bởi khử trùng lặp có thể đổi giữa các lần chạy. Hãy thêm cột phá hòa.</li>
+<li><strong>Frame ngắn ở đầu partition.</strong> Các dòng đầu của mỗi partition lấy trung bình trên ít giá trị hơn. Trả về số dòng trong frame, đặt mức tối thiểu, hoặc bỏ giai đoạn khởi động.</li>
+<li><strong>Thiếu ngày.</strong> <code>LAG(x)</code> là "dòng trước", không phải "hôm qua", và <code>ROWS 6 PRECEDING</code> không phải "tuần vừa qua" nếu có ngày bị thiếu. Điền đủ lịch hoặc dùng <code>RANGE</code> với khoảng thời gian.</li>
+<li><strong>Lọc trong cùng truy vấn.</strong> <code>WHERE</code> chạy trước window. Tính trong CTE, lọc ở ngoài.</li>
+<li><strong>Quên PARTITION BY.</strong> Thiếu nó, <code>LAG</code> và trung bình trượt chạy xuyên qua ranh giới giữa các bang, và ngày đầu của một bang mượn số của bang khác.</li>
+</ul>
+<h2>Khi nào không nên dùng</h2>
+<p>Window function cần sắp xếp trong từng partition, nên trên bảng rất lớn với nhiều cửa sổ khác nhau thì chi phí cộng dồn lại; dùng một cửa sổ có tên cho nhiều hàm sẽ đỡ hơn. Chúng không hợp với logic thật sự tuần tự, khi mỗi dòng phụ thuộc vào <em>kết quả</em> của dòng trước (ví dụ một số dư có trần và bị đặt lại), trường hợp đó cần recursive CTE hoặc code thủ tục. Và với một lần khám phá nhanh trên file nhỏ, pandas có thể viết nhanh hơn. Bản SQL đáng công khi truy vấn chạy hằng ngày, cấp dữ liệu cho dashboard, hoặc phải cho cùng một đáp án ở mọi công cụ đọc kho dữ liệu.</p>
+<h2>Checklist</h2>
+<ol>
+<li>Partition đã đúng chưa, để không dòng nào mượn số của nhóm khác?</li>
+<li><code>ORDER BY</code> có duy nhất không? Nếu không, đó có phải điều bạn muốn?</li>
+<li>Frame đã được viết rõ, bằng <code>ROWS</code> hay <code>RANGE</code>, và có lý do cho lựa chọn đó chưa?</li>
+<li>Lịch có đầy đủ không, hay các ngày thiếu đã được xử lý?</li>
+<li>Các dòng đầu của mỗi partition hiển thị gì, và như vậy có chấp nhận được không?</li>
+<li>Bộ lọc có được áp dụng sau window, ở truy vấn bên ngoài chưa?</li>
+<li>Kết quả đã được đối chiếu với một phép tính độc lập trên cùng dữ liệu chưa?</li>
+</ol>
+    </div>
+    <nav class="art-foot" aria-label="Bài viết khác">
+      <a href="../index.html?lang=vi#writing"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="k-data-modeling.html?lang=vi"><span>Bài tiếp theo</span><b>Mô hình hóa dữ liệu cho phân tích: grain, fact, dimension và lược đồ hình sao</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "Window functions for analysts: moving averages, rankings and streaks in SQL", "summary": "How PARTITION BY, ORDER BY and the frame clause decide which rows a window function sees, with runnable DuckDB examples for day-over-day change, 7-day means, top-N per group, gaps and islands and deduplication, and the mistakes that give quietly wrong numbers."}, "vi": {"title": "Window function cho người làm phân tích: trung bình trượt, xếp hạng và chuỗi liên tiếp trong SQL", "summary": "PARTITION BY, ORDER BY và mệnh đề frame quyết định một window function nhìn thấy những dòng nào; bài có ví dụ DuckDB chạy được cho thay đổi so với hôm qua, trung bình 7 ngày, top-N mỗi nhóm, gaps and islands, khử trùng lặp, và những lỗi cho ra con số sai mà không báo gì."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>

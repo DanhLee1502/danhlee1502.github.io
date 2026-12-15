@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>COVID-19 hospital forecasting: from course notebooks to a tested pipeline – Lê Thành Danh</title>
+<meta name="description" content="A two-person data visualization course project that I rebuilt on my own into a data pipeline with a quality gate, a DuckDB warehouse, a Power BI report and a leak-tested forecast backtest over 51 US states.">
+<meta name="color-scheme" content="light dark">
+<script>
+  // Same keys as the portfolio: theme and language are shared through localStorage.
+  (function () {
+    var d = document.documentElement, t = null, l = null, q = null;
+    try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    d.dataset.theme = t;
+    d.lang = l === 'vi' ? 'vi' : 'en';
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E4EAF1; --tile: #EEF2F6; --tint: #D9E3EE; --fg: #1E2A38; --muted: #4A5869; --line: #C5CFDB;
+    --accent: #2E5C9E; --on-accent: #F1F5F9;
+    --display: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --r1: 22px; --r2: 12px; --r3: 6px; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0D1520; --tile: #152030; --tint: #1A2A40; --fg: #E6ECF3; --muted: #9DAABB; --line: #26354B;
+    --accent: #88AAE6; --on-accent: #0D1520;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 400 1.0625rem/1.7 var(--sans); -webkit-text-size-adjust: 100%; }
+  :lang(vi) body, body:lang(vi) { line-height: 1.78; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-underline-offset: .2em; text-decoration-thickness: 2px; }
+  a:hover { color: var(--accent); }
+  button { font: inherit; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: var(--r3); }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--fg); color: var(--bg); padding: .5rem 1rem; z-index: 40; }
+  .skip:focus { left: 1rem; top: .5rem; }
+  [hidden] { display: none !important; }
+
+  .rp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 30; pointer-events: none; }
+  .rp i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+
+  .top { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 84%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1320px; margin: 0 auto; padding: .65rem clamp(1.1rem, 4vw, 3rem); display: flex; align-items: center; gap: 1rem; }
+  .back { display: inline-flex; align-items: center; gap: .6rem; text-decoration: none; font: 600 .95rem/1 var(--display); border-radius: 999px; padding-right: .4rem; }
+  .back svg { width: 1.1rem; height: 1.1rem; transition: transform .25s var(--ease); }
+  .back:hover svg { transform: translateX(-3px); }
+  .back img { width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tile), 0 0 0 3px var(--line); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
+  .lang { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--tile); }
+  .lang button { font: 700 .8rem/1 var(--display); letter-spacing: .03em; min-width: 2.4rem; min-height: 2rem; padding: 0 .6rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .25s, color .25s; }
+  .lang button:hover { color: var(--fg); }
+  .lang button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .theme { display: inline-grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 1px solid var(--line); background: var(--tile); color: var(--fg); cursor: pointer; padding: 0; }
+  .theme:hover { border-color: var(--fg); }
+  .theme svg { width: 1.2rem; height: 1.2rem; }
+  .theme .sun { display: none; }
+  [data-theme="dark"] .theme .sun { display: block; }
+  [data-theme="dark"] .theme .moon { display: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; }
+
+  main { padding: clamp(2.5rem, 7vw, 5rem) clamp(1.1rem, 4vw, 3rem) 4rem; }
+  article { max-width: 68ch; margin: 0 auto; }
+  .art-head { margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--line); animation: lift .6s var(--ease) both; }
+  @keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+  .kicker { margin: 0 0 1rem; color: var(--accent); font: 600 .95rem/1.3 var(--display); }
+  h1 { font: 800 clamp(2.1rem, 5.5vw, 3.4rem)/1.08 var(--display); letter-spacing: -.035em; margin: 0 0 1.1rem; padding-top: .05em; }
+  .lede { font: 500 clamp(1.1rem, 2vw, 1.3rem)/1.5 var(--display); margin: 0 0 1.25rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin: 0; color: var(--muted); font-size: .92rem; }
+
+  .prose > * + * { margin-top: 1.15em; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre, .prose .tbl { margin-bottom: 0; }
+  .prose h2 { font: 800 clamp(1.4rem, 3vw, 1.75rem)/1.2 var(--display); letter-spacing: -.02em; margin: 2.2em 0 0; }
+  .prose h3 { font: 700 1.2rem/1.3 var(--display); margin: 1.8em 0 0; }
+  .prose h2 + *, .prose h3 + * { margin-top: .7em; }
+  .prose ul, .prose ol { padding-left: 1.3rem; }
+  .prose li + li { margin-top: .45em; }
+  .prose li::marker { color: var(--accent); }
+  .prose strong { font-weight: 600; }
+  .prose code { font: 400 .88em/1.4 var(--mono); background: var(--tint); padding: .12em .35em; border-radius: var(--r3); overflow-wrap: anywhere; }
+  .prose pre { background: var(--tile); border: 1px solid var(--line); border-radius: var(--r2); padding: 1rem 1.15rem; overflow-x: auto; }
+  .prose pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+  .prose blockquote { margin-left: 0; margin-right: 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+  /* figures: wide charts fill the column, tall phone screenshots are capped so they don't take a whole screen */
+  .prose img { display: block; max-width: 100%; height: auto; max-height: 75vh; width: auto; margin: 0 auto; border-radius: var(--r2); border: 1px solid var(--line); background: var(--tile); }
+  /* formulas (KaTeX, rendered at build time) and captioned figures */
+  .prose .math { overflow-x: auto; overflow-y: hidden; padding: .15rem 0; }
+  .prose .katex { font-size: 1.08em; }
+  .prose figure { margin-left: 0; margin-right: 0; }
+  .prose figcaption { margin-top: .6rem; font-size: .9rem; color: var(--muted); text-align: center; }
+  /* topic filter: one pressed chip at a time, filters the cards or hub sections below it */
+  .topic-filter { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .tchip { font: 500 .88rem/1 var(--sans); min-height: 2.2rem; padding: 0 .85rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; transition: background .2s, color .2s, border-color .2s; }
+  .tchip:hover { border-color: var(--fg); }
+  .tchip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tchip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  .tchip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+  .hub [hidden] { display: none !important; }
+  /* article hub (notes/index.html) */
+  .hub h2 { margin-top: 2.2em; }
+  .hub-list { list-style: none; padding: 0 !important; display: grid; gap: .75rem; }
+  .hub-list li { margin: 0 !important; }
+  .hub-list a { display: block; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); text-decoration: none; color: inherit; transition: border-color .2s; }
+  .hub-list a:hover, .hub-list a:focus-visible { border-color: var(--accent); }
+  .hub-list b { display: block; font: 700 1.05rem/1.35 var(--display); }
+  .hub-list span { display: block; color: var(--muted); font-size: .93rem; margin-top: .3rem; }
+  .prose .tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r2); background: var(--tile); }
+  .prose table { border-collapse: collapse; width: 100%; font-size: .93rem; font-variant-numeric: tabular-nums; }
+  .prose th, .prose td { padding: .6rem .85rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .prose th:first-child, .prose td:first-child { text-align: left; white-space: normal; min-width: 8rem; }
+  .prose thead th { font: 600 .85rem/1.3 var(--display); color: var(--muted); vertical-align: bottom; white-space: normal; }
+  .prose tbody tr:last-child td { border-bottom: 0; }
+  .prose tbody tr:hover { background: var(--tint); }
+  .prose td strong { color: var(--accent); }
+
+  .art-foot { margin-top: clamp(3rem, 7vw, 4.5rem); padding-top: 1.5rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .art-foot a { display: grid; gap: .25rem; padding: 1.1rem 1.25rem; border-radius: var(--r1); background: var(--tile); text-decoration: none; transition: transform .25s var(--ease); }
+  .art-foot a:hover { transform: translateY(-3px); color: var(--fg); }
+  .art-foot span { color: var(--muted); font-size: .88rem; }
+  .art-foot b { font: 700 1.05rem/1.3 var(--display); }
+  .art-foot .next { text-align: right; }
+  footer.site { max-width: 68ch; margin: 0 auto; padding: 2rem clamp(1.1rem, 4vw, 3rem) 3rem; color: var(--muted); font-size: .9rem; }
+
+  @media (max-width: 600px) {
+    body { font-size: 1rem; }
+    .back span { display: none; }
+    .art-foot { grid-template-columns: 1fr; }
+    .art-foot .next { text-align: left; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .rp { display: none; }
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  }
+  @media print { .top, .rp, .art-foot { display: none; } }
+</style>
+</head>
+<body>
+<div class="rp" aria-hidden="true"><i></i></div>
+<a class="skip" href="#article" data-en="Skip to the article" data-vi="Chuyển đến bài viết">Skip to the article</a>
+<header class="top">
+  <div class="bar">
+    <a class="back" href="../index.html#writing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <img src="../assets/avatar-square.webp" width="240" height="240" alt="">
+      <span data-en="Lê Thành Danh, portfolio" data-vi="Lê Thành Danh, portfolio">Lê Thành Danh, portfolio</span>
+    </a>
+    <div class="tools">
+      <div class="lang" role="group" aria-label="Language" data-en-label="Language" data-vi-label="Ngôn ngữ">
+        <button type="button" data-set-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-set-lang="vi" lang="vi" aria-label="Tiếng Việt" aria-pressed="false">VI</button>
+      </div>
+      <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false" data-en-label="Dark theme" data-vi-label="Giao diện tối">
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="article" tabindex="-1">
+  <article lang="en" data-lang="en">
+    <header class="art-head">
+      <p class="kicker">COVID-19 forecasting</p>
+      <h1>COVID-19 hospital forecasting: from course notebooks to a tested pipeline</h1>
+      <p class="lede">A two-person data visualization course project that I rebuilt on my own into a data pipeline with a quality gate, a DuckDB warehouse, a Power BI report and a leak-tested forecast backtest over 51 US states.</p>
+      <p class="meta"><span>Dec 2026</span><span>6 min read</span></p>
+    </header>
+    <div class="prose">
+<p>This project has two lives. First it was a two-person final project for a data visualization course: I collected the data and wrote the four notebooks (collection, cleaning, EDA and statistics, dashboard), and we both wrote the slides and the report. Then, from November to December 2026, I rebuilt it alone as a tested Python pipeline with a forecasting backtest on top. This page is the overview. Three parts have their own notes, mentioned below.</p>
+<h2>The problem and why it matters</h2>
+<p>Hospitals plan beds and staff for the coming weeks, not for today. So the question was: for each of the 50 US states plus DC, how many COVID-19 patients per 100,000 residents will be in hospital in 7, 14 and 21 days, and how far can that number be trusted?</p>
+<p>The notebook version answered what happened and where, but I could see its weak spots. The dashboards were static figures, and the one forecast was an ETS model fitted only on the hospital series. It missed Omicron: for New York it gave a 95% range of 20 to 36 patients per 100,000 for 21 days after 20/12/2021, and the actual figure was 58.2. I wanted a version where every number could be traced, tested and compared with something simple.</p>
+<h2>The data</h2>
+<p>The source is Google COVID-19 Open Data (CC BY 4.0): 51 state files with about 600 columns each, 50,541 rows in total. After keeping 40 columns and the window 01/03/2020 to 31/08/2022, there are 46,614 state-day rows (51 states times 914 days). The source stopped updating in 09/2022.</p>
+<p>The data is messy in ways that matter. Daily counts go negative when a state revises a cumulative total, many states report only once or twice a week from 2021, and cumulative vaccination sometimes goes down. A separate note, "Two and a half years of COVID-19 in the US, told by the data", covers how I found these and what the descriptive analysis showed.</p>
+<h2>How the pipeline is built</h2>
+<p>Four stages, each runnable on its own.</p>
+<ul>
+<li><strong>Ingest.</strong> Reuses cached files, downloads to a temporary file and renames it, records a SHA-256 per file, and fails if a required column is missing. Absent optional columns become nulls and are listed in a manifest (DC, for example, has no mobility data).</li>
+<li><strong>Clean.</strong> The notebook's rules ported into small tested functions. On the real data: 845 negative values set to null, 1,534 backlog-spike rows flagged (values kept), 412 drops in cumulative vaccination fixed, 354 short gaps (3 days or less) interpolated.</li>
+<li><strong>Quality gate.</strong> Eight blocking checks and three warnings run before anything is loaded: all 51 states present, (state, date) unique, no negative counts, % vaccinated within 0 to 100, cumulative vaccination never decreasing, a complete 914-day calendar per state, rows equal to states times days, test positivity within 0 to 100. All pass. One warning is worth reading: 3.16% of rows are spike-flagged, because many states moved to weekly reporting in 2022.</li>
+<li><strong>Warehouse.</strong> A DuckDB star schema (<code>dim_state</code>, <code>dim_date</code>, <code>fact_state_daily</code> with 50,541 rows) with primary-key, foreign-key and CHECK constraints, analysis views and a table of backtest forecasts. It is built in a temporary file and swapped in only on success.</li>
+</ul>
+<p>One decision I would repeat is the reconciliation step. The SQL views are compared column by column with the CSVs the original notebooks wrote: 20 columns match, largest relative difference 4.6e-13. The cleaning port is also identical to the notebook's cleaned table on all 66 columns and 50,541 rows. That is how I could say the rebuild reproduces the old analysis before building anything new on it.</p>
+<h2>The Power BI report</h2>
+<p>On the DuckDB star schema I built a Power BI report, with Power Query to load the tables and DAX measures for cases, deaths, fatality rate and hospital occupancy per 100,000. It has three KPI cards, an occupancy trend starting 21/04/2020 (when 40 states and DC reported), a ranking of the 10 areas with the highest ratio of reported deaths to confirmed cases, and a small chart of how many areas reported each day.</p>
+<p><img loading="lazy" alt="Power BI report titled U.S. COVID-19 Hospital Occupancy with three KPI cards, an area chart of hospitalized patients per 100,000 with three peaks, a top-10 bar chart of case fatality rate by state and a line chart of reporting areas" src="../assets/covid-powerbi.png"></p>
+<p>The reporting chart is there on purpose: an occupancy curve that begins with 40 areas is partly a story about reporting, and the reader should see that.</p>
+<h2>The forecast and how I tested it</h2>
+<p>The target is the 7-day mean of patients in hospital per 100,000. Four models are compared: a naive no-change forecast, damped-trend ETS fitted per state on the last 120 days, one global LightGBM quantile model, and the same LightGBM with conformal calibration of its intervals.</p>
+<p>The evaluation is a rolling-origin backtest: 21 origins, one every 28 days from 27/01/2021 to 10/08/2022. At each origin every model is refit using only rows whose outcome was known by that day, then forecasts 7, 14 and 21 days for all 51 states, giving 3,213 forecasts per model. The code asserts that no training row is dated after the origin, and two more tests overwrite everything after an origin with made-up values to check that nothing before it moves. I checked the tests by planting seven deliberate leaks; each made a test fail. A separate note, "Why I test forecasts against a no-change baseline", goes through this.</p>
+<p>The project has 30 pytest tests (6 cleaning, 9 forecasting, 4 ingest, 6 quality gate, 5 warehouse), all on small synthetic data, so they run without downloading anything.</p>
+<h2>Results</h2>
+<p><img loading="lazy" alt="Fan chart of Florida hospital patients per 100,000 from 2021 to 2022 with the LightGBM plus conformal median forecast, 80% and 95% intervals and actual values, showing the Delta and Omicron peaks" src="../assets/covid-fan-chart.png"></p>
+<p>Pooled over all horizons, LightGBM's mean absolute error is 2.38 patients per 100,000 against 4.12 for the naive forecast, a 42% reduction. ETS reaches 2.57 (38%). The pooled figure hides a detail: at 7 days ETS is best (0.92 against 1.07), and LightGBM leads clearly only at 21 days (3.69 against 4.38). For a one-week forecast alone I would choose the simpler model.</p>
+<p>The intervals were the second finding. LightGBM's "95%" intervals contained the outcome only 81.8% of the time. Conformal calibration, which uses the last 28 days to adjust the width for each horizon, raised that to 90.1% and gave the lowest 95% interval score of the four models, at the cost of a slightly worse median (MAE 2.70). A separate note, "Making a 95% interval actually cover 95%", covers that.</p>
+<p><img loading="lazy" alt="Two bar charts of the share of outcomes inside the 80% and 95% intervals for four models, all below the dashed target lines, with LightGBM plus conformal highest at 90% for the 95% interval" src="../assets/covid-coverage.png"></p>
+<p>No model reaches 95%. For the conformal model, coverage falls to 69% at the 14/07/2021 origin and 41% at 29/12/2021, the starts of the Delta and Omicron surges, against 81 to 100% at the other 19 origins. Conformal calibration assumes the calibration period resembles the test period, and a surge breaks that.</p>
+<p>From the descriptive part I kept one number: across the 51 states, full vaccination and deaths per 100,000 in the Delta and Omicron period (07/2021 to 08/2022) have r = −0.65 (95% CI −0.79 to −0.46). It is a correlation between states, not evidence of cause: age, chronic illness and health system capacity are not controlled.</p>
+<h2>Limits and what I would improve</h2>
+<ul>
+<li><strong>Revised data.</strong> The series are final, revised versions, not what was known on each day, so these errors are optimistic. My first check would be re-running on first-published data, if it can be found.</li>
+<li><strong>Look-ahead in cleaning.</strong> Interpolation can use a value up to 3 days after the origin and the spike flag uses a centred window. The forecast features do not use the flag, but the leak tests start from cleaned data and do not cover these two steps.</li>
+<li><strong>Easier target.</strong> A 7-day mean is smoother than daily counts.</li>
+<li><strong>Pooled results.</strong> Intervals are calibrated per horizon, not per state, and I have not yet looked at results state by state.</li>
+<li><strong>Who did what.</strong> The notebook phase was shared with a teammate. The pipeline, tests, backtest and Power BI report are my own work.</li>
+</ul>
+<h2>Tools</h2>
+<p>Python, pandas, DuckDB, LightGBM, statsmodels, scikit-learn, pytest, Power BI (Power Query, DAX). Source: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a>.</p>
+    </div>
+    <nav class="art-foot" aria-label="More projects">
+      <a href="../index.html#p-covid"><span>Portfolio</span><b>Back to portfolio</b></a>
+      <a class="next" href="dinexo.html"><span>Next project</span><b>Dinexo: a personal finance app where an LLM proposes and you confirm</b></a>
+    </nav>
+  </article>
+  <article lang="vi" data-lang="vi" hidden>
+    <header class="art-head">
+      <p class="kicker">Dự báo COVID-19</p>
+      <h1>Dự báo số bệnh nhân COVID-19 nằm viện: từ notebook môn học thành pipeline có kiểm thử</h1>
+      <p class="lede">Một đồ án môn Trực quan hóa dữ liệu của hai người, mình tự dựng lại thành pipeline dữ liệu có cổng kiểm tra chất lượng, kho DuckDB, báo cáo Power BI và backtest dự báo đã kiểm tra rò rỉ trên 51 bang của Mỹ.</p>
+      <p class="meta"><span>Tháng 12/2026</span><span>7 phút đọc</span></p>
+    </header>
+    <div class="prose">
+<p>Dự án này có hai giai đoạn. Ban đầu đó là đồ án cuối môn Trực quan hóa dữ liệu của nhóm hai người: mình thu thập dữ liệu và viết cả bốn notebook (thu thập, làm sạch, EDA và thống kê, dashboard), còn slide và báo cáo thì hai người cùng viết. Sau đó, từ tháng 11 đến tháng 12/2026, mình tự dựng lại thành một pipeline Python có kiểm thử, kèm backtest dự báo. Trang này là cái nhìn tổng quan; ba phần trong đó có bài ghi chú riêng, được nhắc bên dưới.</p>
+<h2>Bài toán và vì sao nó quan trọng</h2>
+<p>Bệnh viện lên kế hoạch giường và nhân sự cho những tuần sắp tới chứ không phải cho hôm nay. Vì vậy câu hỏi là: với từng bang trong 50 bang của Mỹ và DC, sau 7, 14 và 21 ngày sẽ có bao nhiêu bệnh nhân COVID-19 trên 100.000 dân nằm viện, và con số đó đáng tin đến đâu?</p>
+<p>Bản notebook trả lời tốt chuyện đã xảy ra và xảy ra ở đâu, nhưng mình tự thấy các điểm yếu của nó. Dashboard chỉ là hình tĩnh, còn mô hình dự báo duy nhất là ETS chỉ học trên chuỗi số nằm viện. Nó không lường trước được Omicron: với New York, khoảng 95% dự báo cho 21 ngày sau 20/12/2021 là 20 đến 36 bệnh nhân trên 100.000 dân, trong khi thực tế là 58,2. Mình muốn một phiên bản mà mỗi con số đều truy được nguồn, có kiểm thử và được so với một thứ đơn giản.</p>
+<h2>Dữ liệu</h2>
+<p>Nguồn là Google COVID-19 Open Data (CC BY 4.0): 51 file theo bang, mỗi file khoảng 600 cột, tổng cộng 50.541 dòng. Sau khi giữ lại 40 cột và cửa sổ phân tích từ 01/03/2020 đến 31/08/2022, còn 46.614 dòng bang-ngày (51 bang nhân 914 ngày). Nguồn ngừng cập nhật từ 09/2022.</p>
+<p>Dữ liệu lộn xộn theo những cách có ảnh hưởng thật. Số ca hằng ngày thành âm khi một bang điều chỉnh lại số cộng dồn, từ 2021 nhiều bang chỉ báo cáo một hai lần mỗi tuần, và số tiêm chủng cộng dồn đôi khi giảm. Bài ghi chú riêng "Hai năm rưỡi COVID-19 ở Mỹ, kể qua dữ liệu" kể mình phát hiện những điều này thế nào và phân tích mô tả cho thấy gì.</p>
+<h2>Pipeline được dựng như thế nào</h2>
+<p>Bốn giai đoạn, mỗi giai đoạn chạy riêng được.</p>
+<ul>
+<li><strong>Ingest.</strong> Dùng lại file đã cache, tải về file tạm rồi đổi tên, ghi SHA-256 cho từng file, và báo lỗi nếu thiếu cột bắt buộc. Cột tùy chọn bị thiếu được điền null và ghi vào manifest (ví dụ DC không có dữ liệu di chuyển).</li>
+<li><strong>Clean.</strong> Các quy tắc của notebook được chuyển thành những hàm nhỏ có test. Trên dữ liệu thật: 845 giá trị âm đặt thành null, 1.534 dòng tồn đọng báo cáo dồn bị gắn cờ (giữ nguyên giá trị), sửa 412 lần số tiêm chủng cộng dồn giảm, nội suy 354 khoảng trống ngắn (từ 3 ngày trở xuống).</li>
+<li><strong>Cổng chất lượng.</strong> Tám kiểm tra chặn (blocking) và ba cảnh báo chạy trước khi nạp dữ liệu: đủ 51 bang, (bang, ngày) không trùng, không có số đếm âm, % tiêm chủng trong khoảng 0 đến 100, tiêm chủng cộng dồn không giảm, lịch đủ 914 ngày cho mỗi bang, số dòng bằng số bang nhân số ngày, tỉ lệ xét nghiệm dương tính trong khoảng 0 đến 100. Tất cả đều đạt. Một cảnh báo đáng đọc: 3,16% dòng bị gắn cờ đột biến, vì nhiều bang chuyển sang báo cáo hằng tuần trong năm 2022.</li>
+<li><strong>Kho dữ liệu.</strong> Lược đồ hình sao (star schema) trong DuckDB (<code>dim_state</code>, <code>dim_date</code>, <code>fact_state_daily</code> với 50.541 dòng), có ràng buộc khóa chính, khóa ngoại và CHECK, các view phân tích và bảng lưu dự báo backtest. Kho được dựng trong file tạm và chỉ thay vào khi dựng thành công.</li>
+</ul>
+<p>Một quyết định mình sẽ làm lại là bước đối chiếu (reconciliation). Các view SQL được so từng cột với những file CSV mà notebook gốc đã ghi: 20 cột khớp, chênh lệch tương đối lớn nhất là 4,6e-13. Bản chuyển code làm sạch cũng giống hệt bảng đã làm sạch của notebook trên cả 66 cột và 50.541 dòng. Nhờ vậy mình mới nói được rằng bản dựng lại tái hiện đúng phân tích cũ trước khi xây thêm bất cứ thứ gì lên trên.</p>
+<h2>Báo cáo Power BI</h2>
+<p>Trên lược đồ hình sao DuckDB, mình dựng một báo cáo Power BI, dùng Power Query để nạp các bảng và các measure DAX cho số ca, số tử vong, tỉ lệ tử vong trên ca bệnh và số bệnh nhân nằm viện trên 100.000 dân. Báo cáo có ba thẻ KPI, đường xu hướng số nằm viện bắt đầu từ 21/04/2020 (khi 40 bang và DC báo cáo), bảng xếp hạng 10 khu vực có tỉ lệ tử vong báo cáo trên ca xác nhận cao nhất, và một biểu đồ nhỏ cho biết mỗi ngày có bao nhiêu khu vực báo cáo.</p>
+<p><img loading="lazy" alt="Báo cáo Power BI &quot;U.S. COVID-19 Hospital Occupancy&quot; với ba thẻ KPI, biểu đồ vùng số bệnh nhân nằm viện trên 100.000 dân có ba đỉnh, biểu đồ cột top 10 bang theo tỉ lệ tử vong trên ca bệnh và biểu đồ đường số khu vực báo cáo" src="../assets/covid-powerbi.png"></p>
+<p>Biểu đồ số khu vực báo cáo được đặt vào có chủ đích: một đường số nằm viện bắt đầu từ 40 khu vực một phần là câu chuyện về việc báo cáo, và người xem nên thấy điều đó.</p>
+<h2>Dự báo và cách mình kiểm thử</h2>
+<p>Biến mục tiêu là trung bình 7 ngày của số bệnh nhân nằm viện trên 100.000 dân. Bốn mô hình được so sánh: dự báo naive "không đổi", ETS có xu hướng giảm dần (damped trend) học riêng từng bang trên 120 ngày gần nhất, một mô hình LightGBM quantile dùng chung cho mọi bang, và chính LightGBM đó có hiệu chỉnh conformal cho khoảng dự báo.</p>
+<p>Cách đánh giá là backtest cuốn chiếu (rolling-origin): 21 mốc, cứ 28 ngày một mốc từ 27/01/2021 đến 10/08/2022. Tại mỗi mốc, mọi mô hình được huấn luyện lại chỉ với những dòng có kết quả đã biết tính đến ngày đó, rồi dự báo 7, 14 và 21 ngày cho cả 51 bang, tức 3.213 dự báo mỗi mô hình. Code có assert không dòng huấn luyện nào sau ngày mốc, và hai test nữa ghi đè mọi giá trị sau ngày mốc bằng số bịa để kiểm tra rằng phần trước đó không xê dịch. Mình kiểm tra chính các test bằng cách cài cố ý bảy lỗi rò rỉ, và lần nào cũng có test báo lỗi. Bài ghi chú riêng "Vì sao mình luôn so dự báo với baseline 'không đổi'" đi sâu vào phần này.</p>
+<p>Dự án có 30 test pytest (6 làm sạch, 9 dự báo, 4 ingest, 6 cổng chất lượng, 5 kho dữ liệu), đều chạy trên dữ liệu tổng hợp nhỏ nên không cần tải gì.</p>
+<h2>Kết quả</h2>
+<p><img loading="lazy" alt="Biểu đồ quạt dự báo số bệnh nhân nằm viện trên 100.000 dân của Florida từ 2021 đến 2022: đường trung vị LightGBM kèm conformal, khoảng 80% và 95%, các điểm thực tế, với đỉnh Delta và Omicron" src="../assets/covid-fan-chart.png"></p>
+<p>Gộp mọi tầm dự báo, MAE (sai số tuyệt đối trung bình) của LightGBM là 2,38 bệnh nhân trên 100.000 dân so với 4,12 của dự báo naive, giảm 42%. ETS đạt 2,57 (giảm 38%). Con số gộp che mất một chi tiết: ở tầm 7 ngày ETS tốt nhất (0,92 so với 1,07), và LightGBM chỉ dẫn rõ ở tầm 21 ngày (3,69 so với 4,38). Nếu chỉ cần dự báo một tuần, mình sẽ chọn mô hình đơn giản hơn.</p>
+<p>Khoảng dự báo là phát hiện thứ hai. Khoảng "95%" của LightGBM chỉ chứa kết quả thực 81,8% số lần. Hiệu chỉnh conformal, dùng 28 ngày gần nhất để chỉnh độ rộng cho từng tầm dự báo, nâng con số đó lên 90,1% và cho điểm khoảng (interval score) 95% thấp nhất trong bốn mô hình, đổi lại trung vị kém đi một chút (MAE 2,70). Bài ghi chú riêng "Làm cho khoảng 95% thật sự bao được 95%" nói về phần này.</p>
+<p><img loading="lazy" alt="Hai biểu đồ cột thể hiện tỉ lệ kết quả nằm trong khoảng dự báo 80% và 95% của bốn mô hình, tất cả đều thấp hơn đường mục tiêu nét đứt, trong đó LightGBM kèm conformal cao nhất với 90% ở khoảng 95%" src="../assets/covid-coverage.png"></p>
+<p>Không mô hình nào đạt 95%. Với mô hình conformal, độ phủ tụt còn 69% ở mốc 14/07/2021 và 41% ở mốc 29/12/2021, tức lúc bắt đầu đợt Delta và Omicron, so với 81 đến 100% ở 19 mốc còn lại. Conformal giả định giai đoạn hiệu chỉnh giống giai đoạn kiểm tra, và một đợt bùng phát phá vỡ giả định đó.</p>
+<p>Từ phần mô tả, mình giữ lại một con số: trên 51 bang, tiêm chủng đầy đủ và số tử vong trên 100.000 dân trong giai đoạn Delta và Omicron (07/2021 đến 08/2022) có hệ số tương quan Pearson r = −0,65 (KTC 95% −0,79 đến −0,46). Đây là tương quan giữa các bang, không chứng minh nhân quả: tuổi, bệnh mạn tính và năng lực hệ thống y tế chưa được kiểm soát.</p>
+<h2>Giới hạn và điều mình sẽ cải thiện</h2>
+<ul>
+<li><strong>Dữ liệu đã hiệu chỉnh.</strong> Các chuỗi là bản cuối đã sửa, không phải những gì biết được vào từng ngày, nên các sai số này lạc quan. Việc đầu tiên mình sẽ kiểm tra là chạy lại trên dữ liệu như lúc mới công bố, nếu tìm được.</li>
+<li><strong>Nhìn trước trong bước làm sạch.</strong> Nội suy có thể dùng giá trị sau ngày mốc tối đa 3 ngày, và cờ đột biến dùng cửa sổ đặt giữa. Đặc trưng dự báo không dùng cờ này, nhưng các test rò rỉ bắt đầu từ dữ liệu đã làm sạch nên không bao phủ hai bước đó.</li>
+<li><strong>Mục tiêu dễ hơn.</strong> Trung bình 7 ngày mượt hơn số đếm hằng ngày.</li>
+<li><strong>Kết quả gộp.</strong> Khoảng dự báo được hiệu chỉnh theo tầm dự báo chứ không theo bang, và mình chưa xem kết quả từng bang.</li>
+<li><strong>Ai làm gì.</strong> Giai đoạn notebook làm chung với một bạn trong nhóm. Pipeline, test, backtest và báo cáo Power BI là phần mình tự làm.</li>
+</ul>
+<h2>Công cụ</h2>
+<p>Python, pandas, DuckDB, LightGBM, statsmodels, scikit-learn, pytest, Power BI (Power Query, DAX). Mã nguồn: <a href="https://github.com/DanhLee1502/covid19-hospital-forecast">github.com/DanhLee1502/covid19-hospital-forecast</a>.</p>
+    </div>
+    <nav class="art-foot" aria-label="Dự án khác">
+      <a href="../index.html?lang=vi#p-covid"><span>Portfolio</span><b>Quay lại portfolio</b></a>
+      <a class="next" href="dinexo.html?lang=vi"><span>Dự án tiếp theo</span><b>Dinexo: app tài chính cá nhân, LLM đề xuất và bạn xác nhận</b></a>
+    </nav>
+  </article>
+</main>
+<footer class="site" data-en="Lê Thành Danh, Ho Chi Minh City." data-vi="Lê Thành Danh, TP. Hồ Chí Minh.">Lê Thành Danh, Ho Chi Minh City.</footer>
+
+<script type="application/json" id="meta">{"en": {"title": "COVID-19 hospital forecasting: from course notebooks to a tested pipeline", "summary": "A two-person data visualization course project that I rebuilt on my own into a data pipeline with a quality gate, a DuckDB warehouse, a Power BI report and a leak-tested forecast backtest over 51 US states."}, "vi": {"title": "Dự báo số bệnh nhân COVID-19 nằm viện: từ notebook môn học thành pipeline có kiểm thử", "summary": "Một đồ án môn Trực quan hóa dữ liệu của hai người, mình tự dựng lại thành pipeline dữ liệu có cổng kiểm tra chất lượng, kho DuckDB, báo cáo Power BI và backtest dự báo đã kiểm tra rò rỉ trên 51 bang của Mỹ."}}</script>
+<script>
+(function () {
+  var root = document.documentElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var meta = JSON.parse(document.getElementById('meta').textContent), lang = root.lang;
+  var desc = document.querySelector('meta[name="description"]'), back = document.querySelector('.back');
+  function apply() {
+    root.lang = lang;
+    document.querySelectorAll('article[data-lang]').forEach(function (a) { a.hidden = a.dataset.lang !== lang; });
+    document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.dataset[lang]; });
+    document.querySelectorAll('[data-en-label]').forEach(function (el) { el.setAttribute('aria-label', el.dataset[lang + 'Label']); });
+    document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.setLang === lang ? 'true' : 'false'); });
+    document.title = meta[lang].title + ' – Lê Thành Danh';
+    desc.content = meta[lang].summary;
+    back.href = '../index.html' + (lang === 'vi' ? '?lang=vi' : '') + '#writing';
+    progress();
+  }
+  function setLang(l) {
+    if (l === lang) return;
+    var go = function () { lang = l; apply(); };
+    if (!calm && document.startViewTransition) document.startViewTransition(go); else go();
+    try { localStorage.setItem('lang', l); } catch (e) {}
+    try { var u = new URL(location.href); if (l === 'vi') u.searchParams.set('lang', 'vi'); else u.searchParams.delete('lang'); history.replaceState(null, '', u); } catch (e) {}
+  }
+  document.querySelectorAll('[data-set-lang]').forEach(function (b) { b.addEventListener('click', function () { setLang(b.dataset.setLang); }); });
+
+  var toggle = document.querySelector('.theme');
+  function show(t) { root.dataset.theme = t; toggle.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); }
+  show(root.dataset.theme);
+  toggle.addEventListener('click', function () {
+    var t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    if (!calm && document.startViewTransition) document.startViewTransition(function () { show(t); }); else show(t);
+    try { localStorage.setItem('theme', t); } catch (e) {}
+  });
+
+  // Reading progress through the visible article; passive scroll listener, work in rAF.
+  var bar = document.querySelector('.rp i'), ticking = false;
+  function progress() {
+    ticking = false;
+    var a = document.querySelector('article:not([hidden])'); if (!a) return;
+    var r = a.getBoundingClientRect(), total = r.height - innerHeight * .6;
+    var k = Math.max(0, Math.min(1, (innerHeight * .4 - r.top) / Math.max(1, total)));
+    bar.style.transform = 'scaleX(' + k.toFixed(4) + ')';
+  }
+  addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(progress); } }, { passive: true });
+  addEventListener('resize', progress, { passive: true });
+  // Hub page: topic chips show one group of articles at a time.
+  document.querySelectorAll('.topic-filter').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.tchip'); if (!b) return;
+      box.querySelectorAll('.tchip').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var t = b.dataset.topic;
+      box.parentNode.querySelectorAll('.hub-group').forEach(function (g) { g.hidden = t !== 'all' && g.dataset.topic !== t; });
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>
