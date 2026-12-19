@@ -13,7 +13,7 @@
     try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
     try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
     if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
-    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    if (t !== 'light' && t !== 'dark') t = 'light';
     d.dataset.theme = t;
     d.lang = l === 'vi' ? 'vi' : 'en';
   })();

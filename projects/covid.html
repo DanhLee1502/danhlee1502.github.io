@@ -13,7 +13,7 @@
     try { t = localStorage.getItem('theme'); l = localStorage.getItem('lang'); } catch (e) {}
     try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
     if (q === 'en' || q === 'vi') { l = q; try { localStorage.setItem('lang', q); } catch (e) {} }
-    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    if (t !== 'light' && t !== 'dark') t = 'light';
     d.dataset.theme = t;
     d.lang = l === 'vi' ? 'vi' : 'en';
   })();
@@ -148,6 +148,7 @@
   }
   @media print { .top, .rp, .art-foot { display: none; } }
 </style>
+<style>us-occupancy{display:block;position:relative;z-index:2;min-width:0;isolation:isolate} .t-covid:has(us-occupancy:focus-within){transform:none}</style>
 </head>
 <body>
 <div class="rp" aria-hidden="true"><i></i></div>
@@ -199,7 +200,7 @@
 <p>One decision I would repeat is the reconciliation step. The SQL views are compared column by column with the CSVs the original notebooks wrote: 20 columns match, largest relative difference 4.6e-13. The cleaning port is also identical to the notebook's cleaned table on all 66 columns and 50,541 rows. That is how I could say the rebuild reproduces the old analysis before building anything new on it.</p>
 <h2>The Power BI report</h2>
 <p>On the DuckDB star schema I built a Power BI report, with Power Query to load the tables and DAX measures for cases, deaths, fatality rate and hospital occupancy per 100,000. It has three KPI cards, an occupancy trend starting 21/04/2020 (when 40 states and DC reported), a ranking of the 10 areas with the highest ratio of reported deaths to confirmed cases, and a small chart of how many areas reported each day.</p>
-<p><img loading="lazy" alt="Power BI report titled U.S. COVID-19 Hospital Occupancy with three KPI cards, an area chart of hospitalized patients per 100,000 with three peaks, a top-10 bar chart of case fatality rate by state and a line chart of reporting areas" src="../assets/covid-powerbi.png"></p>
+<us-occupancy><img loading="lazy" alt="Power BI report titled U.S. COVID-19 Hospital Occupancy with three KPI cards, an area chart of hospitalized patients per 100,000 with three peaks, a top-10 bar chart of case fatality rate by state and a line chart of reporting areas" src="../assets/covid-powerbi.png"></us-occupancy>
 <p>The reporting chart is there on purpose: an occupancy curve that begins with 40 areas is partly a story about reporting, and the reader should see that.</p>
 <h2>The forecast and how I tested it</h2>
 <p>The target is the 7-day mean of patients in hospital per 100,000. Four models are compared: a naive no-change forecast, damped-trend ETS fitted per state on the last 120 days, one global LightGBM quantile model, and the same LightGBM with conformal calibration of its intervals.</p>
@@ -254,7 +255,7 @@
 <p>Một quyết định mình sẽ làm lại là bước đối chiếu (reconciliation). Các view SQL được so từng cột với những file CSV mà notebook gốc đã ghi: 20 cột khớp, chênh lệch tương đối lớn nhất là 4,6e-13. Bản chuyển code làm sạch cũng giống hệt bảng đã làm sạch của notebook trên cả 66 cột và 50.541 dòng. Nhờ vậy mình mới nói được rằng bản dựng lại tái hiện đúng phân tích cũ trước khi xây thêm bất cứ thứ gì lên trên.</p>
 <h2>Báo cáo Power BI</h2>
 <p>Trên lược đồ hình sao DuckDB, mình dựng một báo cáo Power BI, dùng Power Query để nạp các bảng và các measure DAX cho số ca, số tử vong, tỉ lệ tử vong trên ca bệnh và số bệnh nhân nằm viện trên 100.000 dân. Báo cáo có ba thẻ KPI, đường xu hướng số nằm viện bắt đầu từ 21/04/2020 (khi 40 bang và DC báo cáo), bảng xếp hạng 10 khu vực có tỉ lệ tử vong báo cáo trên ca xác nhận cao nhất, và một biểu đồ nhỏ cho biết mỗi ngày có bao nhiêu khu vực báo cáo.</p>
-<p><img loading="lazy" alt="Báo cáo Power BI &quot;U.S. COVID-19 Hospital Occupancy&quot; với ba thẻ KPI, biểu đồ vùng số bệnh nhân nằm viện trên 100.000 dân có ba đỉnh, biểu đồ cột top 10 bang theo tỉ lệ tử vong trên ca bệnh và biểu đồ đường số khu vực báo cáo" src="../assets/covid-powerbi.png"></p>
+<us-occupancy><img loading="lazy" alt="Báo cáo Power BI &quot;U.S. COVID-19 Hospital Occupancy&quot; với ba thẻ KPI, biểu đồ vùng số bệnh nhân nằm viện trên 100.000 dân có ba đỉnh, biểu đồ cột top 10 bang theo tỉ lệ tử vong trên ca bệnh và biểu đồ đường số khu vực báo cáo" src="../assets/covid-powerbi.png"></us-occupancy>
 <p>Biểu đồ số khu vực báo cáo được đặt vào có chủ đích: một đường số nằm viện bắt đầu từ 40 khu vực một phần là câu chuyện về việc báo cáo, và người xem nên thấy điều đó.</p>
 <h2>Dự báo và cách mình kiểm thử</h2>
 <p>Biến mục tiêu là trung bình 7 ngày của số bệnh nhân nằm viện trên 100.000 dân. Bốn mô hình được so sánh: dự báo naive "không đổi", ETS có xu hướng giảm dần (damped trend) học riêng từng bang trên 120 ngày gần nhất, một mô hình LightGBM quantile dùng chung cho mọi bang, và chính LightGBM đó có hiệu chỉnh conformal cho khoảng dự báo.</p>
@@ -344,5 +345,6 @@
   apply();
 })();
 </script>
+<script src="../assets/occupancy.js"></script>
 </body>
 </html>
